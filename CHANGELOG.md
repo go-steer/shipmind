@@ -292,6 +292,15 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ### Changed
 
+- Pinned `agent` (`3c42745@sha256:7f93fc5d`: native flat `gke-triage-f`,
+  `gke-chat`, and `gke-watchboard` recipes, local stdio `lookout mcp` + `leeway`
+  on `gke-chat`, pinned `k8s-lookout` skills, live `LOOKOUT_CLUSTERS_FROM` /
+  `LEEWAY_CLUSTERS_FROM` cluster scope) and `e2e-runner`
+  (`3c42745@sha256:763d9b4c`: `mast` retired, `--storm=auto` storm-fold
+  detection, `triage-overflow` and `cross-cluster-lookup` scenarios with
+  `allow_tool_errors`, and live `project:`/`fleet:` scope resolution in
+  `shipmind audit run`) in `versions.yaml` and `deploy/` (#152, #154, #155,
+  #156, #157, #158).
 - Replaced the static `agent.clusters` table in `shipmind.yaml` with live
   cluster scope discovery (#104):
   - **Breaking `shipmind.yaml` change:** `agent.clusters` is now a mapping
