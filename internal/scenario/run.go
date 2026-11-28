@@ -404,6 +404,11 @@ func until(ctx context.Context, o *Options, limit time.Duration, check func(cont
 // sweep away what a killed run left behind.
 const Leftovers = "shipmind.dev/scenario"
 
+// NoSettledAnswer is the failure prefix a run records when the agent never
+// settled on an answer; both live runs and re-grades skip answer/judge grading
+// when a run never settled.
+const NoSettledAnswer = "no settled answer"
+
 // Sweeper deletes a scenario's leftover workloads by label; cluster.Kube
 // satisfies it.
 type Sweeper interface {
@@ -581,16 +586,14 @@ func Run(ctx context.Context, s *Scenario, k Kube, tasks Tasks, agent Agent, o O
 
 	// checkTrajectory grades the path to the answer (#89) and records it.
 	checkTrajectory := func(tr *Transcript) {
-		tj := s.Expect.Trajectory
-		if tj == nil || tr == nil {
-			return
-		}
 		modelCalls := -1
 		if r.Usage != nil {
 			modelCalls = r.Usage.ModelCalls
 		}
-		path := &TrajectoryResult{ToolCalls: tr.AnswerCalls(), ModelCalls: max(modelCalls, 0)}
-		path.Failures, path.Notes = tj.Check(path.ToolCalls, modelCalls)
+		path := s.GradeTrajectory(tr, nil, nil, modelCalls, name)
+		if path == nil {
+			return
+		}
 		r.Trajectory = path
 		for _, f := range path.Failures {
 			failf("trajectory: %s", f)
@@ -635,13 +638,12 @@ func Run(ctx context.Context, s *Scenario, k Kube, tasks Tasks, agent Agent, o O
 		return r, werr
 	}
 	r.AnswerAfter = o.Now().Sub(answeredAt).Round(time.Second).String()
-	if r.Missing, err = s.Score(r.Answer, name); err != nil {
+	var ansFailures []string
+	if r.Missing, _, ansFailures, err = s.GradeAnswer(r.Answer, name); err != nil {
 		return r, err
 	}
-	r.Correct = len(r.Missing) == 0
-	if !r.Correct {
-		failf("the answer lacks %s", strings.Join(r.Missing, ", "))
-	}
+	r.Correct = len(ansFailures) == 0
+	r.Failures = append(r.Failures, ansFailures...)
 	o.Log("answered after %s, correct=%v, cost $%.3f", r.AnswerAfter, r.Correct, r.CostUSD)
 	uctx, cancel := context.WithTimeout(ctx, usageTimeout)
 	u, err := agent.Usage(uctx, r.Task, r.Session)

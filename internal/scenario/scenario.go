@@ -455,6 +455,81 @@ func (s *Scenario) Score(answer, name string) ([]string, error) {
 	return missing, nil
 }
 
+// GradeAnswer checks answer against expect.mentions and (for chat scenarios)
+// expect.absent for a run named name. Both live runs and re-grades of archived
+// runs call this function (#SM-5).
+func (s *Scenario) GradeAnswer(answer, name string) (missing, unwanted, failures []string, err error) {
+	if missing, err = s.Score(answer, name); err != nil {
+		return nil, nil, nil, err
+	}
+	if unwanted, err = s.Unwanted(answer, name); err != nil {
+		return nil, nil, nil, err
+	}
+	if len(missing) > 0 {
+		failures = append(failures, "the answer lacks "+strings.Join(missing, ", "))
+	}
+	if len(unwanted) > 0 {
+		failures = append(failures, "the answer says "+strings.Join(unwanted, ", "))
+	}
+	return missing, unwanted, failures, nil
+}
+
+// GradeTrajectory checks a run's main transcript, optional specialist
+// transcripts, and model-call count (modelCalls < 0: unknown) against s's
+// trajectory, tool-error, and result expectations. Both live runs and
+// re-grades of archived runs call this function (#SM-5).
+func (s *Scenario) GradeTrajectory(tr *Transcript, specialists []*Transcript, extraNotes []string, modelCalls int, name string) *TrajectoryResult {
+	if tr == nil {
+		return nil
+	}
+	if s.Chat == nil {
+		if s.Expect.Trajectory == nil {
+			return nil
+		}
+		path := &TrajectoryResult{
+			ToolCalls:  tr.AnswerCalls(),
+			ModelCalls: max(modelCalls, 0),
+		}
+		path.Failures, path.Notes = s.Expect.Trajectory.Check(path.ToolCalls, modelCalls)
+		path.Notes = append(path.Notes, extraNotes...)
+		return path
+	}
+	path := &TrajectoryResult{
+		ToolCalls:  tr.AnswerCalls(),
+		ToolErrors: tr.Failures(),
+		ModelCalls: max(modelCalls, 0),
+		Notes:      append([]string(nil), extraNotes...),
+	}
+	results := tr.Results()
+	for _, st := range specialists {
+		if st == nil {
+			continue
+		}
+		path.ToolCalls = append(path.ToolCalls, st.Calls()...)
+		path.ToolErrors = append(path.ToolErrors, st.Failures()...)
+		results = append(results, st.Results()...)
+	}
+	if tj := s.Expect.Trajectory; tj != nil {
+		failures, notes := tj.Check(path.ToolCalls, modelCalls)
+		path.Failures = failures
+		path.Notes = append(path.Notes, notes...)
+	}
+	for _, e := range path.ToolErrors {
+		tool, msg, _ := strings.Cut(e, ": ")
+		if slices.ContainsFunc(results, func(r ToolResult) bool { return r.Tool == tool }) {
+			path.Notes = append(path.Notes, "a tool call failed and a later one succeeded: "+e)
+			continue
+		}
+		if s.AllowsToolError(tool, msg, name) {
+			path.Notes = append(path.Notes, "expected tool error allowed: "+e)
+			continue
+		}
+		path.Failures = append(path.Failures, "a tool call failed: "+e)
+	}
+	path.Failures = append(path.Failures, s.CheckResults(results)...)
+	return path
+}
+
 // Diagnosis renders the ground-truth diagnosis for a run named name, or
 // "" when the scenario has none.
 func (s *Scenario) Diagnosis(name string) (string, error) {

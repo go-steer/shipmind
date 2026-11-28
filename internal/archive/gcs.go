@@ -35,10 +35,11 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
-// GCS writes under gs://Bucket/Prefix.
+// GCS writes and reads under gs://Bucket/Prefix.
 type GCS struct {
 	Bucket string
 	Prefix string
@@ -49,6 +50,14 @@ type GCS struct {
 	Client   *http.Client
 	TokenURL string
 	APIBase  string
+	// TokenFunc, when set, supplies the OAuth bearer token directly
+	// instead of querying TokenURL or Application Default Credentials.
+	TokenFunc func(ctx context.Context) (string, error)
+	// MaxReadBytes bounds one ReadObject response (default 64 MiB).
+	MaxReadBytes int64
+
+	adcMu     sync.Mutex
+	adcSource func() (string, error)
 }
 
 const (
