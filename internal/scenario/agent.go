@@ -431,6 +431,9 @@ type Transcript struct {
 	// Server is the agent the stream came from, from its capabilities
 	// frame ("core-agent/<version>").
 	Server string
+	// Model is the model name from the stream's capabilities or
+	// status-update frame, when reported.
+	Model  string
 	Events []Event
 	// Cost is the session's running cost in US dollars, from the last
 	// usage update.
@@ -588,10 +591,12 @@ func ParseEvents(r io.Reader) (*Transcript, error) {
 			continue
 		}
 		var d struct {
-			Seq    *int      `json:"seq"`
-			Event  wireEvent `json:"event"`
-			Cost   *float64  `json:"cost_usd_total"`
-			Server string    `json:"server"`
+			Seq    *int            `json:"seq"`
+			Event  wireEvent       `json:"event"`
+			Cost   *float64        `json:"cost_usd_total"`
+			Server string          `json:"server"`
+			Model  string          `json:"model"`
+			Agent  json.RawMessage `json:"agent"`
 		}
 		if json.Unmarshal([]byte(data), &d) != nil {
 			continue
@@ -602,12 +607,32 @@ func ParseEvents(r io.Reader) (*Transcript, error) {
 		if d.Server != "" {
 			t.Server = d.Server
 		}
+		if d.Model != "" {
+			t.Model = d.Model
+		} else if t.Model == "" && len(d.Agent) > 0 && d.Agent[0] == '{' {
+			var ag struct {
+				Model string `json:"model"`
+			}
+			if json.Unmarshal(d.Agent, &ag) == nil && ag.Model != "" {
+				t.Model = ag.Model
+			}
+		}
 		if d.Seq == nil {
 			continue
 		}
 		t.Events = append(t.Events, d.Event.event(*d.Seq))
 	}
 	return t, sc.Err()
+}
+
+// ParseSpecialistEvents reads an archived specialist-<name>.json file (the
+// JSON array of Events written by RunChat) back into a Transcript.
+func ParseSpecialistEvents(b []byte) (*Transcript, error) {
+	var events []Event
+	if err := json.Unmarshal(b, &events); err != nil {
+		return nil, err
+	}
+	return &Transcript{Events: events}, nil
 }
 
 // Calls returns every tool the session called, in order.

@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -340,20 +339,13 @@ func (c *chat) settle(ctx context.Context) (*Transcript, bool, error) {
 
 // grade scores the settled answer and the path to it.
 func (c *chat) grade(ctx context.Context, tr *Transcript) error {
+	var failures []string
 	var err error
-	if c.r.Missing, err = c.s.Score(c.r.Answer, c.name); err != nil {
+	if c.r.Missing, c.r.Unwanted, failures, err = c.s.GradeAnswer(c.r.Answer, c.name); err != nil {
 		return err
 	}
-	if c.r.Unwanted, err = c.s.Unwanted(c.r.Answer, c.name); err != nil {
-		return err
-	}
-	c.r.Correct = len(c.r.Missing) == 0 && len(c.r.Unwanted) == 0
-	if len(c.r.Missing) > 0 {
-		c.failf("the answer lacks %s", strings.Join(c.r.Missing, ", "))
-	}
-	if len(c.r.Unwanted) > 0 {
-		c.failf("the answer says %s", strings.Join(c.r.Unwanted, ", "))
-	}
+	c.r.Correct = len(failures) == 0
+	c.r.Failures = append(c.r.Failures, failures...)
 	c.o.Log("answered after %s, correct=%v, cost $%.3f", c.r.AnswerAfter, c.r.Correct, c.r.CostUSD)
 	uctx, cancel := context.WithTimeout(ctx, usageTimeout)
 	u, uerr := c.agent.Usage(uctx, c.r.Task, c.r.Session)
@@ -374,25 +366,23 @@ func (c *chat) grade(ctx context.Context, tr *Transcript) error {
 // fails the run; one that failed and then succeeded (a model's slip,
 // retried) is noted.
 func (c *chat) trajectory(ctx context.Context, tr *Transcript) {
-	path := &TrajectoryResult{ToolCalls: tr.AnswerCalls(), ToolErrors: tr.Failures()}
-	results := tr.Results()
+	var specialists []*Transcript
+	var specNotes []string
 	for _, sp := range c.s.Chat.Specialists {
 		st, known, err := c.agent.SubagentEvents(ctx, c.r.Task, c.r.Session, sp)
 		switch {
 		case err != nil:
-			path.Notes = append(path.Notes, fmt.Sprintf("specialist %s: its calls were not read: %v", sp, err))
+			specNotes = append(specNotes, fmt.Sprintf("specialist %s: its calls were not read: %v", sp, err))
 			continue
 		case !known:
-			path.Notes = append(path.Notes, fmt.Sprintf("the agent has no specialist %s", sp))
+			specNotes = append(specNotes, fmt.Sprintf("the agent has no specialist %s", sp))
 			continue
 		case len(st.Events) == 0:
-			path.Notes = append(path.Notes, fmt.Sprintf("specialist %s did not run", sp))
+			specNotes = append(specNotes, fmt.Sprintf("specialist %s did not run", sp))
 		case st.Truncated:
-			path.Notes = append(path.Notes, fmt.Sprintf("specialist %s: its history ran past what was read; its last calls may be missing", sp))
+			specNotes = append(specNotes, fmt.Sprintf("specialist %s: its history ran past what was read; its last calls may be missing", sp))
 		}
-		path.ToolCalls = append(path.ToolCalls, st.Calls()...)
-		path.ToolErrors = append(path.ToolErrors, st.Failures()...)
-		results = append(results, st.Results()...)
+		specialists = append(specialists, st)
 		if c.o.Archive != nil {
 			if b, err := json.MarshalIndent(st.Events, "", "  "); err == nil {
 				c.collected["specialist-"+sp+".json"] = b
@@ -403,25 +393,7 @@ func (c *chat) trajectory(ctx context.Context, tr *Transcript) {
 	if c.r.Usage != nil {
 		modelCalls = c.r.Usage.ModelCalls
 	}
-	path.ModelCalls = max(modelCalls, 0)
-	if tj := c.s.Expect.Trajectory; tj != nil {
-		failures, notes := tj.Check(path.ToolCalls, modelCalls)
-		path.Failures = failures
-		path.Notes = append(path.Notes, notes...)
-	}
-	for _, e := range path.ToolErrors {
-		tool, msg, _ := strings.Cut(e, ": ")
-		if slices.ContainsFunc(results, func(r ToolResult) bool { return r.Tool == tool }) {
-			path.Notes = append(path.Notes, "a tool call failed and a later one succeeded: "+e)
-			continue
-		}
-		if c.s.AllowsToolError(tool, msg, c.name) {
-			path.Notes = append(path.Notes, "expected tool error allowed: "+e)
-			continue
-		}
-		path.Failures = append(path.Failures, "a tool call failed: "+e)
-	}
-	path.Failures = append(path.Failures, c.s.CheckResults(results)...)
+	path := c.s.GradeTrajectory(tr, specialists, specNotes, modelCalls, c.name)
 	c.r.Trajectory = path
 	for _, f := range path.Failures {
 		c.failf("trajectory: %s", f)

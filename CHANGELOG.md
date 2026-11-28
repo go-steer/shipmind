@@ -10,6 +10,20 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ### Added
 
+- Added `shipmind scenario regrade` (`internal/scenario`, `internal/archive`,
+  `cmd/shipmind`, #91): applies today's scenario checks (`expect.mentions`,
+  `expect.absent`, `expect.trajectory`, `expect.results`,
+  `expect.allow_tool_errors`, and optional `-judge MODEL` / `-judge-project` /
+  `-judge-region` / `-judge-effort`) to archived scenario runs in local
+  directories or `gs://` Cloud Storage prefixes using strictly read-only
+  `internal/archive` `List` and `ReadObject` (never modifying archived bundles)
+  and the exact same grading functions (`GradeAnswer`, `GradeTrajectory`, and
+  `Grader`) used by live runs (#SM-5). Outputs a chronological version/model
+  trend summary (`pass rate`, `changed` verdicts, average `model calls`,
+  average `cost`, and `judge score` with mixed-judge comparability warnings) as
+  a readable table or `-json` report stamped with `grader_commit` per the
+  `core-agent#1382` evidence contract, with optional `-scenario`, `-since`, and
+  `-v` flags.
 - Added the `e2e/scenarios/cross-cluster-lookup` chat scenario (#104, #15),
   chat-scenario `expect.allow_tool_errors` support in `internal/scenario`
   (allowing explicit target not-found errors from targeted `lookout` reads

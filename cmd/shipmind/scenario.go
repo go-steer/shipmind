@@ -91,7 +91,8 @@ var (
 
 const scenarioUsage = `usage: shipmind scenario run -atespace A (-context C -router URL | -in-cluster) [-router-cert F -router-trust F] [-keep] [-json FILE] [-archive gs://bucket/prefix] [-judge MODEL -judge-project P] [-task FILE -cluster PATH [-workspace FILE]] <scenario-dir>
        shipmind scenario canary -image REF [-runner-image REF] [-root DIR] [-cluster NAME] [-archive gs://bucket/prefix] [-dry-run] <environment-dir> <scenario>
-       shipmind scenario judge -model MODEL -project P [-region R] [-effort E] [-scenarios DIR] <result.json>...`
+       shipmind scenario judge -model MODEL -project P [-region R] [-effort E] [-scenarios DIR] <result.json>...
+       shipmind scenario regrade [-scenarios DIR] [-scenario NAME] [-since DATE] [-judge MODEL -judge-project P] [-json] [-v] <path-or-gs-uri>...`
 
 // judgeFlags are the judge model's flags, shared by run and judge.
 type judgeFlags struct{ model, project, region, effort *string }
@@ -148,6 +149,9 @@ func runScenarioCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) > 0 && args[0] == "canary" {
 		return runCanary(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "regrade" {
+		return runRegrade(args[1:], stdout, stderr)
 	}
 	return runScenario(args, stdout, stderr)
 }
@@ -337,11 +341,6 @@ type graded struct {
 	Failures []string `json:"failures,omitempty"`
 }
 
-// noSettledAnswer is the failure a run records when the agent never
-// settled on an answer; a run grades only settled answers, and so does a
-// re-grade.
-const noSettledAnswer = "no settled answer"
-
 // runJudge implements `shipmind scenario judge`: grade stored answers
 // against their scenarios' diagnoses, for calibrating a judge and for
 // re-grading archived runs (#91).
@@ -392,7 +391,7 @@ func runJudge(args []string, stdout, stderr io.Writer) int {
 			status = 1
 			continue
 		}
-		if strings.TrimSpace(in.Answer) == "" || slices.ContainsFunc(in.Failures, func(f string) bool { return strings.HasPrefix(f, noSettledAnswer) }) {
+		if strings.TrimSpace(in.Answer) == "" || slices.ContainsFunc(in.Failures, func(f string) bool { return strings.HasPrefix(f, scenario.NoSettledAnswer) }) {
 			fmt.Fprintf(stderr, "%s: skipped: the run has no settled answer, and a run grades only settled answers\n", path)
 			continue
 		}

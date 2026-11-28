@@ -25,6 +25,8 @@
 //	                                                    run an end-to-end scenario against a deployment
 //	shipmind scenario judge -model M -project P <result.json>...
 //	                                                    grade stored answers with a judge model
+//	shipmind scenario regrade [-judge M] <path-or-gs-uri>...
+//	                                                    re-grade archived runs and summarize trends by agent version and model
 //
 // An environment directory is an overlay: a kustomization.yaml that pins
 // a shipmind profile, and a shipmind.yaml (internal/env). The deploy
