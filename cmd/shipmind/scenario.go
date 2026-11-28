@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 
 	"cloud.google.com/go/compute/metadata"
@@ -38,8 +39,9 @@ import (
 	"github.com/go-steer/shipmind/internal/scenario"
 )
 
-// inClusterRouter is Substrate's router as seen from inside the cluster,
-// over plain HTTP (Substrate v0.5) or mTLS (v1.0).
+// inClusterRouter and inClusterRouterTLS are Substrate's router as seen
+// from inside the cluster, over plain HTTP (when mTLS flags are omitted)
+// or HTTPS with mTLS (-router-cert and -router-trust).
 const (
 	inClusterRouter    = "http://atenet-router.ate-system.svc.cluster.local"
 	inClusterRouterTLS = "https://atenet-router.ate-system.svc.cluster.local"
@@ -68,7 +70,10 @@ var (
 	newChatAgent        = func(r *scenario.Router) scenario.ChatAgent { return r }
 	newScenarioArchiver = func(g *archive.GCS) scenario.Archiver { return g }
 	newRouterClient     = func(t scenario.RouterTLS) (*http.Client, func() error, error) { return t.Client() }
-	newJudge            = func(ctx context.Context, model, project, region, effort string) (scenario.Grader, error) {
+	newScenarioProxy    = func(kubeContext, atespace string, log func(string, ...any)) *scenario.ActorProxy {
+		return &scenario.ActorProxy{Context: kubeContext, Atespace: atespace, Log: log}
+	}
+	newJudge = func(ctx context.Context, model, project, region, effort string) (scenario.Grader, error) {
 		j, err := judge.NewVertex(ctx, model, project, region, effort)
 		if err != nil {
 			return nil, err
@@ -89,7 +94,7 @@ var (
 	}
 )
 
-const scenarioUsage = `usage: shipmind scenario run -atespace A (-context C -router URL | -in-cluster) [-router-cert F -router-trust F] [-keep] [-json FILE] [-archive gs://bucket/prefix] [-judge MODEL -judge-project P] [-task FILE -cluster PATH [-workspace FILE]] <scenario-dir>
+const scenarioUsage = `usage: shipmind scenario run -atespace A (-context C | -in-cluster) [-router URL] [-router-cert F -router-trust F] [-keep] [-json FILE] [-archive gs://bucket/prefix] [-judge MODEL -judge-project P] [-task FILE -cluster PATH [-workspace FILE]] <scenario-dir>
        shipmind scenario canary -image REF [-runner-image REF] [-root DIR] [-cluster NAME] [-archive gs://bucket/prefix] [-dry-run] <environment-dir> <scenario>
        shipmind scenario judge -model MODEL -project P [-region R] [-effort E] [-scenarios DIR] <result.json>...
        shipmind scenario regrade [-scenarios DIR] [-scenario NAME] [-since DATE] [-judge MODEL -judge-project P] [-json] [-v] <path-or-gs-uri>...`
@@ -167,7 +172,7 @@ func runScenario(args []string, stdout, stderr io.Writer) int {
 	atespace := fs.String("atespace", "", "the agents' ax atespace")
 	kubeContext := fs.String("context", "", "kube context (from a workstation)")
 	inCluster := fs.Bool("in-cluster", false, "run inside the cluster: the pod's service account, ax-server and the router by their service names")
-	router := fs.String("router", "", "Substrate router URL (from a workstation: a port-forward to ate-system/atenet-router)")
+	router := fs.String("router", "", "Substrate router URL override (default in-cluster: atenet-router service; from a workstation, omit to reach actors via kubectl ate proxy actor)")
 	axServer := fs.String("ax-server", "", "ax-server address (default in-cluster: ax-server.ax-system.svc.cluster.local:8080)")
 	routerCert := fs.String("router-cert", "", "for a router that requires mTLS: this pod's podidentity certificate (a podCertificate projection's credential bundle)")
 	routerTrust := fs.String("router-trust", "", "for a router that requires mTLS: the router signer's trust bundle (a clusterTrustBundle projection)")
@@ -219,8 +224,8 @@ func runScenario(args []string, stdout, stderr io.Writer) int {
 			*axServer = "ax-server.ax-system.svc.cluster.local:8080"
 		}
 	}
-	if *router == "" {
-		fmt.Fprintln(stderr, "shipmind scenario run: -router is required outside the cluster")
+	if !*inCluster && *router == "" && useTLS {
+		fmt.Fprintln(stderr, "shipmind scenario run: -router-cert and -router-trust require -router or -in-cluster (workstation runs without -router authenticate via kubectl ate proxy actor)")
 		return 2
 	}
 	if err := jf.check(); err != nil {
@@ -261,16 +266,22 @@ func runScenario(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "shipmind scenario run: the agent's attach token (secret %s/%s, key token): found=%v %v\n", deploy.Namespace, deploy.AgentSecret, ok, err)
 		return 1
 	}
-	rt := &scenario.Router{Base: *router, Atespace: *atespace, Token: string(data["token"])}
-	if useTLS {
-		c, closeTLS, err := newRouterClient(scenario.RouterTLS{CredentialBundle: *routerCert, TrustBundle: *routerTrust, ServerName: *routerName})
-		if err != nil {
-			fmt.Fprintf(stderr, "shipmind scenario run: %v\n", err)
-			return 1
-		}
-		defer func() { _ = closeTLS() }()
-		rt.Client = c
+	var logMu sync.Mutex
+	logFn := func(format string, a ...any) {
+		logMu.Lock()
+		defer logMu.Unlock()
+		fmt.Fprintf(stderr, "scenario %s: "+format+"\n", append([]any{s.Name}, a...)...)
 	}
+	rt, closeRouter, err := buildScenarioRouter(
+		*inCluster, *kubeContext, *atespace, *router, string(data["token"]),
+		scenario.RouterTLS{CredentialBundle: *routerCert, TrustBundle: *routerTrust, ServerName: *routerName},
+		useTLS, logFn,
+	)
+	if err != nil {
+		fmt.Fprintf(stderr, "shipmind scenario run: %v\n", err)
+		return 1
+	}
+	defer func() { _ = closeRouter() }()
 
 	var archiver scenario.Archiver
 	if *archiveTo != "" {
@@ -292,9 +303,7 @@ func runScenario(args []string, stdout, stderr io.Writer) int {
 		Keep:    *keep,
 		Archive: archiver,
 		Judge:   grader,
-		Log: func(format string, a ...any) {
-			fmt.Fprintf(stderr, "scenario %s: "+format+"\n", append([]any{s.Name}, a...)...)
-		},
+		Log:     logFn,
 	}
 	var res *scenario.Result
 	var runErr error
@@ -326,6 +335,36 @@ func runScenario(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// buildScenarioRouter configures the agent transport for a scenario run:
+// workstation runs without -router reach each actor via kubectl ate proxy actor
+// (talking plain HTTP to localhost); in-cluster runs and explicit -router
+// overrides dial the router URL directly (with optional mTLS).
+func buildScenarioRouter(
+	inCluster bool,
+	kubeContext, atespace, routerURL, token string,
+	tlsCfg scenario.RouterTLS,
+	useTLS bool,
+	log func(string, ...any),
+) (*scenario.Router, func() error, error) {
+	noop := func() error { return nil }
+	rt := &scenario.Router{Base: routerURL, Atespace: atespace, Token: token}
+	if !inCluster && routerURL == "" {
+		proxy := newScenarioProxy(kubeContext, atespace, log)
+		rt.BaseFor = proxy.BaseFor
+		rt.ProxyErrorSince = proxy.LastErrorSince
+		return rt, proxy.Close, nil
+	}
+	if useTLS {
+		c, closeTLS, err := newRouterClient(tlsCfg)
+		if err != nil {
+			return nil, noop, err
+		}
+		rt.Client = c
+		return rt, closeTLS, nil
+	}
+	return rt, noop, nil
 }
 
 // graded is one archived run as `scenario judge` reads it: a result.json,

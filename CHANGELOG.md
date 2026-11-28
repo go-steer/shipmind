@@ -334,6 +334,15 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ### Changed
 
+- Workstation `shipmind scenario run -context <ctx>` runs now reach Substrate
+  actors automatically through per-actor `kubectl ate proxy actor` tunnels
+  (`internal/scenario.ActorProxy`, talking plain HTTP to localhost with
+  keep-alives disabled and retry on slow-resume `CONNECT` 503 EOFs) instead of
+  requiring a manual `-router` port-forward to `ate-system/atenet-router`,
+  while retaining `-router` as an optional override and keeping in-cluster
+  mTLS unchanged; cleaned up leftover Substrate v0.5 comments in
+  `.github/workflows/images.yml`, `cmd/shipmind/scenario.go`, and
+  `docs/DESIGN.md` (#149).
 - Pinned `agent` (`3c42745@sha256:7f93fc5d`: native flat `gke-triage-f`,
   `gke-chat`, and `gke-watchboard` recipes, local stdio `lookout mcp` + `leeway`
   on `gke-chat`, pinned `k8s-lookout` skills, live `LOOKOUT_CLUSTERS_FROM` /

@@ -26,9 +26,7 @@
 # Images built from another repository are tagged with the source commit,
 # so a main build skips any image that already exists for its pin, and a
 # versions.yaml change rebuilds only what moved. PRs build without
-# pushing. Substrate's images come from upstream's registry since v1.0;
-# the substrate/* images this workflow once built from the fork stay
-# published for clusters still on v0.5.
+# pushing. Substrate's images come from upstream's registry (versions.yaml).
 # The job summary lists each digest to pin in versions.yaml.
 #
 # Run by hand on main with `ax-commit` (a full SHA in the ax fork) to

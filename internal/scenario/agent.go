@@ -26,14 +26,23 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 )
 
 // Router talks to core-agent's session API through Substrate's router,
 // which wakes a suspended task on the way.
 type Router struct {
-	// Base is the router's URL ("http://atenet-router.ate-system.svc.cluster.local").
+	// Base is the router's URL ("https://atenet-router.ate-system.svc.cluster.local").
+	// When Base is empty and BaseFor is set, BaseFor supplies a per-actor
+	// plain-HTTP URL (for workstation runs through kubectl ate proxy actor).
 	Base string
+	// BaseFor, when set and Base is empty, resolves the local plain-HTTP base
+	// URL reaching task (for example ActorProxy.BaseFor).
+	BaseFor func(ctx context.Context, task string) (string, error)
+	// ProxyErrorSince, when set alongside BaseFor, returns the most recent
+	// diagnostic line logged by task's actor proxy at or after since.
+	ProxyErrorSince func(ctx context.Context, task string, since time.Time) string
 	// Atespace is the agents' ax atespace.
 	Atespace string
 	// Token is the agent's attach token.
@@ -70,21 +79,89 @@ const (
 	defaultRetryDelay = time.Second
 )
 
+// proxyHTTPClient disables HTTP keep-alive for kubectl ate proxy actor tunnels:
+// kubectl-ate opens one Kubernetes port-forward per local TCP connection and
+// closes it only when the client socket closes, and an actor suspend invalidates
+// any pooled upstream tunnel.
+var proxyHTTPClient = func() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DisableKeepAlives = true
+	return &http.Client{Transport: tr, Timeout: routerTimeout}
+}()
+
 func (r *Router) client() *http.Client {
 	if r.Client != nil {
 		return r.Client
 	}
+	if r.Base == "" && r.BaseFor != nil {
+		return proxyHTTPClient
+	}
 	return &http.Client{Timeout: routerTimeout}
 }
 
+func (r *Router) proxyError(ctx context.Context, task string, since time.Time) string {
+	if r.ProxyErrorSince == nil {
+		return ""
+	}
+	return r.ProxyErrorSince(ctx, task, since)
+}
+
+// isProxyRetryableEOF reports transport errors produced when kubectl ate proxy
+// actor closes the local TCP socket without sending an HTTP response (for
+// example when atenet-router rejects CONNECT with 503 during a slow resume).
+// Depending on timing in net/http's readLoop/writeLoop, that immediate close
+// surfaces as EOF, UnexpectedEOF, ECONNRESET, EPIPE, or Go's unexported
+// errServerClosedIdle ("http: server closed idle connection").
+func isProxyRetryableEOF(err error) bool {
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE) ||
+		strings.Contains(err.Error(), "http: server closed idle connection")
+}
+
+func isPermanentProxyRejection(detail string) bool {
+	return strings.Contains(detail, "with 400 ") ||
+		strings.Contains(detail, "with 401 ") ||
+		strings.Contains(detail, "with 403 ") ||
+		strings.Contains(detail, "with 404 ")
+}
+
+func sleepBackoff(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 func (r *Router) do(ctx context.Context, method, task, path string, body []byte) (*http.Response, error) {
-	target := strings.TrimSuffix(r.Base, "/") + path
 	delay := r.RetryDelay
 	if delay <= 0 {
 		delay = defaultRetryDelay
 	}
 	client := r.client()
 	for attempt := 0; ; attempt++ {
+		base := r.Base
+		viaProxy := false
+		if base == "" {
+			if r.BaseFor == nil {
+				return nil, errors.New("router: neither Base nor BaseFor is configured")
+			}
+			var err error
+			base, err = r.BaseFor(ctx, task)
+			if err != nil {
+				return nil, err
+			}
+			viaProxy = true
+		}
+		target := strings.TrimSuffix(base, "/") + path
 		var reqBody io.Reader
 		if body != nil {
 			reqBody = bytes.NewReader(body)
@@ -93,13 +170,32 @@ func (r *Router) do(ctx context.Context, method, task, path string, body []byte)
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("ate-target-actor", r.Atespace+"/"+task)
+		if !viaProxy {
+			req.Header.Set("ate-target-actor", r.Atespace+"/"+task)
+		}
 		req.Header.Set("Authorization", "Bearer "+r.Token)
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
+		reqStart := time.Now()
 		resp, err := client.Do(req)
 		if err != nil {
+			if viaProxy {
+				detail := r.proxyError(ctx, task, reqStart)
+				// When atenet-router rejects CONNECT with 503 during a slow
+				// actor resume, kubectl ate proxy actor logs the error and
+				// closes the local socket without an HTTP response. Retry
+				// idempotent GETs with the same backoff as direct HTTP 503s.
+				if method == http.MethodGet && ctx.Err() == nil && isProxyRetryableEOF(err) && !isPermanentProxyRejection(detail) && attempt+1 < maxResumeAttempts {
+					if serr := sleepBackoff(ctx, delay<<attempt); serr != nil {
+						return nil, serr
+					}
+					continue
+				}
+				if detail != "" {
+					return nil, fmt.Errorf("%w (proxy: %s)", err, detail)
+				}
+			}
 			return nil, err
 		}
 		if resp.StatusCode != http.StatusServiceUnavailable || attempt+1 >= maxResumeAttempts {
@@ -107,12 +203,8 @@ func (r *Router) do(ctx context.Context, method, task, path string, body []byte)
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 512))
 		_ = resp.Body.Close()
-		timer := time.NewTimer(delay << attempt)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, ctx.Err()
-		case <-timer.C:
+		if serr := sleepBackoff(ctx, delay<<attempt); serr != nil {
+			return nil, serr
 		}
 	}
 }

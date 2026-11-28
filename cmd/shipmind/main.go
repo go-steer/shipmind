@@ -21,7 +21,7 @@
 //	shipmind up       [-root .] [-dry-run] <env-dir>    bring the cluster to the environment
 //	shipmind down     [-root .] -yes [-all] <env-dir>   delete the environment's rendered objects
 //	shipmind slack-app [-root .] <env-dir>              print the environment's Slack app manifest
-//	shipmind scenario run -atespace A (-context C -router URL | -in-cluster) <scenario-dir>
+//	shipmind scenario run -atespace A (-context C | -in-cluster) <scenario-dir>
 //	                                                    run an end-to-end scenario against a deployment
 //	shipmind scenario judge -model M -project P <result.json>...
 //	                                                    grade stored answers with a judge model

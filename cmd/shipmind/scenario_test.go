@@ -19,7 +19,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,7 +89,7 @@ func TestScenarioCommand(t *testing.T) {
 		{"usage", []string{"scenario"}, 2, "", "usage: shipmind scenario run"},
 		{"no flags", []string{"scenario", "run", dir}, 2, "", "want -atespace"},
 		{"both modes", []string{"scenario", "run", "-atespace", "a", "-context", "c", "-in-cluster", dir}, 2, "", "exactly one of"},
-		{"no router", []string{"scenario", "run", "-atespace", "a", "-context", "c", dir}, 2, "", "-router is required"},
+		{"workstation proxy with mTLS flags", []string{"scenario", "run", "-atespace", "a", "-context", "c", "-router-cert", "c.pem", "-router-trust", "t.pem", dir}, 2, "", "require -router or -in-cluster"},
 		{"bad flag", []string{"scenario", "run", "-bogus"}, 2, "", "flag provided but not defined"},
 		{"help", []string{"scenario", "run", "-h"}, 0, "", "-atespace"},
 		{"bad scenario", []string{"scenario", "run", "-atespace", "a", "-context", "c", "-router", "http://r", t.TempDir()}, 1, "", "scenario.yaml"},
@@ -181,6 +183,130 @@ func TestScenarioCommand(t *testing.T) {
 	if archivedTo == nil || archivedTo.Bucket != "runs" || archivedTo.Prefix != "stage" {
 		t.Errorf("-archive gs://runs/stage built %+v", archivedTo)
 	}
+}
+
+func TestScenarioWorkstationProxy(t *testing.T) {
+	oldK, oldT, oldA, oldCT, oldCA, oldP := newScenarioKube, newScenarioTasks, newScenarioAgent, newChatTasks, newChatAgent, newScenarioProxy
+	t.Cleanup(func() {
+		newScenarioKube, newScenarioTasks, newScenarioAgent, newChatTasks, newChatAgent, newScenarioProxy = oldK, oldT, oldA, oldCT, oldCA, oldP
+	})
+
+	// Default constructor populates Context, Atespace, and Log.
+	defProxy := newScenarioProxy("demo-ctx", "agents", func(string, ...any) {})
+	if defProxy.Context != "demo-ctx" || defProxy.Atespace != "agents" || defProxy.Log == nil {
+		t.Fatalf("default newScenarioProxy = %+v", defProxy)
+	}
+
+	fake := scenarioFake{token: "tok"}
+	newScenarioKube = func(string) scenarioKube { return fake }
+	newScenarioTasks = func(scenario.Ax) scenario.Tasks { return fake }
+
+	dir := t.TempDir()
+	put := func(rel, body string) string {
+		t.Helper()
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	put("quick/scenario.yaml", "namespace: lab\nworkload: w.yaml\nexpect:\n  mentions: [X]\nlimits:\n  incident: 1ns\n  diagnose: 1ns\n  suspend: 1ns\n")
+	put("quick/w.yaml", "kind: ConfigMap\nmetadata:\n  name: {{.Name}}\n")
+	put("quick-chat/scenario.yaml", "chat:\n  ask: review {{.Cluster}}\nexpect:\n  mentions: [X]\nlimits:\n  start: 5s\n  diagnose: 1ns\n")
+	taskFile := put("task.yaml", "kind: Task\nmetadata:\n  name: canary-1\n")
+
+	t.Run("incident run without -router wires ActorProxy", func(t *testing.T) {
+		var gotRouter *scenario.Router
+		var gotCtx, gotAtespace string
+		var started int
+		newScenarioAgent = func(r *scenario.Router) scenario.Agent { gotRouter = r; return r }
+		newScenarioProxy = func(kubeContext, atespace string, log func(string, ...any)) *scenario.ActorProxy {
+			gotCtx, gotAtespace = kubeContext, atespace
+			return &scenario.ActorProxy{
+				Context:  kubeContext,
+				Atespace: atespace,
+				Log:      log,
+				Start: func(context.Context, string, string, string) (*scenario.ProxyHandle, error) {
+					started++
+					return &scenario.ProxyHandle{Base: "http://127.0.0.1:1"}, nil
+				},
+			}
+		}
+
+		var out, errOut bytes.Buffer
+		if code := run([]string{"scenario", "run", "-atespace", "agents", "-context", "demo-ctx", filepath.Join(dir, "quick")}, &out, &errOut); code != 1 {
+			t.Fatalf("exit %d, want 1\nstdout: %s\nstderr: %s", code, out.String(), errOut.String())
+		}
+		if gotCtx != "demo-ctx" || gotAtespace != "agents" {
+			t.Errorf("proxy args = (%q, %q)", gotCtx, gotAtespace)
+		}
+		if gotRouter == nil || gotRouter.Base != "" || gotRouter.BaseFor == nil || gotRouter.ProxyErrorSince == nil || gotRouter.Token != "tok" {
+			t.Errorf("router = %+v", gotRouter)
+		}
+		if started != 0 {
+			t.Errorf("started %d proxies with no tasks, want 0 (lazy start)", started)
+		}
+		// Proxy must be closed after runScenario returns.
+		if _, err := gotRouter.BaseFor(context.Background(), "lookout-0123456789abcdef"); err == nil {
+			t.Error("proxy remained open after scenario run returned")
+		}
+	})
+
+	t.Run("chat run without -router starts proxy lazily for task and closes on exit", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/sessions":
+				fmt.Fprint(w, `{"sessionID":"s1"}`)
+			case "/sessions/s1/inject":
+				w.WriteHeader(http.StatusOK)
+			default:
+				http.Error(w, "busy", http.StatusInternalServerError)
+			}
+		}))
+		defer srv.Close()
+
+		var applied []string
+		newChatTasks = func(scenario.Ax) scenario.ChatTasks { return chatTasksFake{applied: &applied} }
+		newChatAgent = func(r *scenario.Router) scenario.ChatAgent { return r }
+
+		var proxiedActor string
+		var proxyClosed bool
+		newScenarioProxy = func(kubeContext, atespace string, log func(string, ...any)) *scenario.ActorProxy {
+			return &scenario.ActorProxy{
+				Context:  kubeContext,
+				Atespace: atespace,
+				Log:      log,
+				Start: func(_ context.Context, kc, a, actor string) (*scenario.ProxyHandle, error) {
+					if kc != "demo-ctx" || a != "agents" {
+						return nil, fmt.Errorf("unexpected %q/%q", kc, a)
+					}
+					proxiedActor = actor
+					return &scenario.ProxyHandle{
+						Base:  srv.URL,
+						Close: func() error { proxyClosed = true; return nil },
+					}, nil
+				},
+			}
+		}
+
+		const cl = "projects/example-project/locations/us-central1/clusters/demo"
+		var out, errOut bytes.Buffer
+		if code := run([]string{
+			"scenario", "run", "-atespace", "agents", "-context", "demo-ctx",
+			"-task", taskFile, "-cluster", cl, filepath.Join(dir, "quick-chat"),
+		}, &out, &errOut); code != 1 {
+			t.Fatalf("exit %d, want 1\nstdout: %s\nstderr: %s", code, out.String(), errOut.String())
+		}
+		if proxiedActor != "canary-1" || !proxyClosed {
+			t.Errorf("proxiedActor=%q proxyClosed=%v, stderr=%s", proxiedActor, proxyClosed, errOut.String())
+		}
+		if !strings.Contains(errOut.String(), "scenario quick-chat: proxy: "+srv.URL+" -> agents/canary-1") {
+			t.Errorf("expected proxy log line in stderr:\n%s", errOut.String())
+		}
+	})
 }
 
 type fakeArchiver struct{}

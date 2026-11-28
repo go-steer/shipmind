@@ -457,9 +457,9 @@ incident message through Substrate's router and scores it, removes the
 workload, waits for the task to suspend, wakes it through the router and
 requires its session to still be in the agent's memory with its history, and
 deletes the task. The result is one JSON object; the exit status says
-pass or fail. It runs from a workstation (a kube context and a
-port-forwarded router) or inside the cluster (`-in-cluster`, the
-`e2e-runner` image). `deploy/e2e/substrate` runs each scenario nightly
+pass or fail. It runs from a workstation (a kube context, reaching actors
+through `kubectl ate proxy actor`, or an explicit `-router` override) or
+inside the cluster (`-in-cluster`, the `e2e-runner` image). `deploy/e2e/substrate` runs each scenario nightly
 as its own CronJob (labelled `shipmind.dev/nightly: scenario`, so an
 overlay patches them all with one target), with just the permissions it
 needs (Deployments and ConfigMaps in the scenario's namespace, the
@@ -469,14 +469,16 @@ same shipmind commit as its profile. With `-archive`, each run's record
 Cloud Storage once the run is decided, so it can be inspected, compared
 and re-graded later.
 
-Substrate v1.0's router accepts only mTLS clients whose SPIFFE ID it
-allows. With `-router-cert` (a podCertificate projection's credential
-bundle, from the podidentity signer) and `-router-trust` (a
-clusterTrustBundle projection of the servicedns signer), the runner
-dials the router over https, presents the pod's certificate and
-verifies the router as `atenet-router.ate-system.svc`, re-reading both
-files as the kubelet rotates them (go-steer/purser's PKI client
-profile). Without them it speaks plain HTTP, as v0.5's router expects.
+Substrate's router accepts only mTLS clients whose SPIFFE ID it allows.
+Inside the cluster, with `-router-cert` (a podCertificate projection's
+credential bundle, from the podidentity signer) and `-router-trust` (a
+clusterTrustBundle projection of the servicedns signer), the runner dials
+the router over https, presents the pod's certificate and verifies the
+router as `atenet-router.ate-system.svc`, re-reading both files as the
+kubelet rotates them (go-steer/purser's PKI client profile); without them
+it speaks plain HTTP. From a workstation (`-context` without `-router`),
+the runner starts `kubectl ate proxy actor` per actor on demand and talks
+plain HTTP to localhost.
 
 ### Canary runs of a candidate agent image {#SM-10}
 
