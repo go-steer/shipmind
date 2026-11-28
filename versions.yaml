@@ -135,21 +135,26 @@ components:
 
   - name: agent
     source: github.com/go-steer/shipmind
-    version: 769a4f79e88008c9c0acb336c74da88c287bbd22
+    version: 3c4274507a4b0260be0e0a810f519423695a0528
     profiles: [substrate]
     images:
       - name: agent
-        ref: ghcr.io/go-steer/shipmind/agent:769a4f79e88008c9c0acb336c74da88c287bbd22@sha256:ec2c35b259898b52e17bf457d33c201f12b985266079e4929bf42f7a58c774fa
+        ref: ghcr.io/go-steer/shipmind/agent:3c4274507a4b0260be0e0a810f519423695a0528@sha256:7f93fc5d6f5296a25f95025e87478ca1e0f263cf45d348c16da252673b32f401
     note: >-
       The agent image on core-agent (#48), built by this repository
       (images/agent) at the commit in version: the core-agent, ax-runner,
-      k8s-lookout and leeway pins plus agents/sre-triage's bundles
-      (gke-triage-f and gke-chat), converted at build time on
-      distroless/static-debian12:nonroot (#127). An environment's
-      agent.chatImage runs switchboard's threads on it, and
-      agent.incidentImage lookout's incidents. CI publishes a new build from
-      every main commit that touches those inputs; move this pin to one
-      deliberately.
+      k8s-lookout and leeway pins plus agents/sre-triage's three native
+      flat core-agent recipes (gke-triage-f, gke-chat, and gke-watchboard;
+      #131, #133, #144, #154, #156) and pinned k8s-lookout skills on
+      distroless/static-debian12:nonroot (#127). Drops the hosted GKE MCP
+      server in favor of local stdio lookout mcp (8-tool trimmed triage
+      surface on gke-triage-f and gke-watchboard; 9-tool audit+triage
+      surface plus leeway mcp on gke-chat) and honors live cluster scope
+      discovery via LOOKOUT_CLUSTERS_FROM / LEEWAY_CLUSTERS_FROM (#104,
+      #158). An environment's agent.chatImage runs switchboard's threads
+      on it, and agent.incidentImage runs lookout's incidents and
+      watchboards. CI publishes a new build from every main commit that
+      touches those inputs; move this pin to one deliberately.
 
   - name: k8s-lookout
     source: github.com/go-steer/k8s-lookout
@@ -245,23 +250,25 @@ components:
 
   - name: e2e-runner
     source: github.com/go-steer/shipmind
-    version: 769a4f79e88008c9c0acb336c74da88c287bbd22
+    version: 3c4274507a4b0260be0e0a810f519423695a0528
     profiles: [substrate]
     images:
       - name: e2e-runner
-        ref: ghcr.io/go-steer/shipmind/e2e-runner:769a4f79e88008c9c0acb336c74da88c287bbd22@sha256:783ce1da4c767dbe6bbc88fde508b502920ab2f98cad7fc36a277637d83c88aa
+        ref: ghcr.io/go-steer/shipmind/e2e-runner:3c4274507a4b0260be0e0a810f519423695a0528@sha256:763d9b4cc7616f17cb2afd0177b893e182b5b93e1dede136cb03bfd0fee1ad22
     note: >-
-      The end-to-end runner (images/e2e-runner: shipmind, the ax CLI,
-      kubectl, the scenarios) at the commit in version, which the nightly
-      in deploy/e2e/substrate runs. CI publishes a build from every main
-      commit that touches its inputs; move this pin deliberately. This
-      build reads core-agent's sessions as well as mast's (#68) and
-      records each answer's model usage (#73); it carries the
-      oom-killed scenario (#79), can archive each run (#86), checks
-      each run's trajectory (#94), has a judge model grade each answer
-      (#99), and carries the worker-drain scenario (#106), which drains a
-      shared worker and checks its other tasks (#109), counting any of ax's
-      reverts as a failure (#112).
+      The end-to-end and posture audit runner (images/e2e-runner: shipmind,
+      the ax CLI, static lookout and leeway, kubectl, and the scenarios) at
+      the commit in version, which the nightly CronJobs in
+      deploy/e2e/substrate and deploy/audits/substrate run. CI publishes a
+      build from every main commit that touches its inputs; move this pin
+      deliberately. Built on core-agent sessions only (mast retired, #152),
+      it records model usage (#73), archives runs (#86), checks
+      trajectories (#94), grades answers with a judge model (#99), retries
+      Substrate v1.0.1 router 503 slow-resumes (#146), detects --storm=auto
+      storm folds cleanly (#155), carries oom-killed (#79), worker-drain
+      (#106, #109, #112), triage-overflow (#156), and cross-cluster-lookup
+      with allow_tool_errors (#157), and resolves live project/fleet scopes
+      in shipmind audit run (#104, #127, #158).
 
   - name: switchboard
     source: github.com/go-steer/switchboard
