@@ -1,0 +1,76 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Seeded fixture (#15): 2/2 Running & Ready pods, 0 restarts, matching Service
+# with ready endpoints, while wget (without -q so stderr includes
+# "Connecting to 127.0.0.1:5432" before "Connection refused") repeatedly fails
+# without narrating the error in command:. Service is ordered before Deployment
+# so `kubectl delete -f -` removes the Service first and avoids an
+# objectstate.endpoints_empty 2->0 teardown race.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{.Name}}
+  namespace: {{.Namespace}}
+  labels:
+    shipmind.dev/scenario: silent-failure
+spec:
+  selector:
+    app: {{.Name}}
+  ports:
+    - port: 9102
+      targetPort: 9102
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{.Name}}
+  namespace: {{.Namespace}}
+  labels:
+    app: {{.Name}}
+    shipmind.dev/scenario: silent-failure
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: {{.Name}}
+  template:
+    metadata:
+      labels:
+        app: {{.Name}}
+    spec:
+      containers:
+        - name: reconciler
+          image: docker.io/library/busybox:1.37.0@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
+          command:
+            - sh
+            - -c
+            - |
+              echo "invoice-reconciler starting; reconcile interval 2s"
+              i=0
+              while true; do
+                i=$((i+1))
+                echo "reconcile attempt $i"
+                wget -T 3 -O /dev/null http://127.0.0.1:5432/status || true
+                sleep 2
+              done
+          ports:
+            - containerPort: 9102
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi

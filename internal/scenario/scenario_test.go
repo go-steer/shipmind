@@ -72,7 +72,18 @@ func TestRepoScenarios(t *testing.T) {
 // Every repo scenario states its ground truth for the judge (#90), naming
 // the run's own resources.
 func TestRepoDiagnoses(t *testing.T) {
-	for _, name := range []string{"missing-env", "oom-killed", "triage-overflow"} {
+	for _, name := range []string{
+		"missing-env",
+		"oom-killed",
+		"triage-overflow",
+		"worker-drain",
+		"bad-image",
+		"failing-probe",
+		"unschedulable-pod",
+		"missing-secret",
+		"unbound-volume",
+		"service-cascade",
+	} {
 		s, err := Load("../../e2e/scenarios/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -728,5 +739,464 @@ func TestCalibrationCases(t *testing.T) {
 	}
 	if crossClusterCases != 2 {
 		t.Errorf("found %d cross-cluster-lookup calibration cases, want 2", crossClusterCases)
+	}
+}
+
+// Every workload manifest in e2e/scenarios/ renders to valid Kubernetes YAML
+// with valid DNS names, matching namespace, shipmind.dev/scenario label, and
+// resource kinds/verbs permitted by Role/shipmind-e2e-workloads in
+// deploy/e2e/substrate/e2e.yaml (#15).
+func TestScenarioManifestsMatchRBAC(t *testing.T) {
+	type rbacKey struct{ group, resource string }
+	loadE2ERole := func() map[rbacKey]map[string]bool {
+		raw, err := os.ReadFile("../../deploy/e2e/substrate/e2e.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dec := yaml.NewDecoder(bytes.NewReader(raw))
+		for {
+			var doc struct {
+				Kind     string `yaml:"kind"`
+				Metadata struct {
+					Name      string `yaml:"name"`
+					Namespace string `yaml:"namespace"`
+				} `yaml:"metadata"`
+				Rules []struct {
+					APIGroups []string `yaml:"apiGroups"`
+					Resources []string `yaml:"resources"`
+					Verbs     []string `yaml:"verbs"`
+				} `yaml:"rules"`
+			}
+			if err := dec.Decode(&doc); err != nil {
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				t.Fatalf("parse e2e.yaml: %v", err)
+			}
+			if doc.Kind != "Role" || doc.Metadata.Name != "shipmind-e2e-workloads" || doc.Metadata.Namespace != "triage-lab" {
+				continue
+			}
+			perms := map[rbacKey]map[string]bool{}
+			for _, r := range doc.Rules {
+				for _, g := range r.APIGroups {
+					for _, res := range r.Resources {
+						k := rbacKey{g, res}
+						if perms[k] == nil {
+							perms[k] = map[string]bool{}
+						}
+						for _, v := range r.Verbs {
+							perms[k][v] = true
+						}
+					}
+				}
+			}
+			return perms
+		}
+		t.Fatal("Role triage-lab/shipmind-e2e-workloads not found in deploy/e2e/substrate/e2e.yaml")
+		return nil
+	}
+
+	perms := loadE2ERole()
+	kindGroup := map[string]string{
+		"Deployment":            "apps",
+		"ConfigMap":             "",
+		"Service":               "",
+		"PersistentVolumeClaim": "",
+	}
+	resGroup := map[string]string{
+		"deployments":            "apps",
+		"configmaps":             "",
+		"services":               "",
+		"persistentvolumeclaims": "",
+	}
+	crudVerbs := []string{"get", "list", "create", "patch", "delete"}
+
+	dirs, err := filepath.Glob("../../e2e/scenarios/*/scenario.yaml")
+	if err != nil || len(dirs) == 0 {
+		t.Fatalf("no scenarios: %v", err)
+	}
+	workloadScenarios := 0
+	for _, d := range dirs {
+		s, err := Load(filepath.Dir(d))
+		if err != nil {
+			t.Fatalf("%s: %v", d, err)
+		}
+		if s.Expect.Trajectory == nil {
+			t.Errorf("%s: missing expect.trajectory", s.Name)
+		}
+		if strings.TrimSpace(s.Expect.Diagnosis) == "" {
+			t.Errorf("%s: missing expect.diagnosis", s.Name)
+		}
+		if s.Workload == "" {
+			continue
+		}
+		workloadScenarios++
+		if s.Namespace != "triage-lab" {
+			t.Errorf("%s: namespace = %q, want triage-lab (matches shipmind-e2e-workloads Role)", s.Name, s.Namespace)
+		}
+		run := RunName(s.Name, t0)
+		m, err := s.Manifest(run)
+		if err != nil {
+			t.Fatalf("%s: Manifest: %v", s.Name, err)
+		}
+		if strings.Contains(string(m), "{{") {
+			t.Errorf("%s: rendered manifest still contains template braces", s.Name)
+		}
+		dec := yaml.NewDecoder(bytes.NewReader(m))
+		docs, hasNamedDeployment := 0, false
+		for {
+			var obj struct {
+				APIVersion string `yaml:"apiVersion"`
+				Kind       string `yaml:"kind"`
+				Metadata   struct {
+					Name      string            `yaml:"name"`
+					Namespace string            `yaml:"namespace"`
+					Labels    map[string]string `yaml:"labels"`
+				} `yaml:"metadata"`
+			}
+			if err := dec.Decode(&obj); err != nil {
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				t.Fatalf("%s: decode manifest: %v", s.Name, err)
+			}
+			if obj.APIVersion == "" && obj.Kind == "" {
+				continue
+			}
+			docs++
+			if obj.APIVersion == "" || obj.Kind == "" {
+				t.Errorf("%s: doc %d missing apiVersion or kind (%+v)", s.Name, docs, obj)
+				continue
+			}
+			if !nameRE.MatchString(obj.Metadata.Name) || len(obj.Metadata.Name) > 63 {
+				t.Errorf("%s: %s name %q is not a valid <=63-char DNS label", s.Name, obj.Kind, obj.Metadata.Name)
+			}
+			if obj.Metadata.Namespace != s.Namespace {
+				t.Errorf("%s: %s/%s namespace = %q, want %q", s.Name, obj.Kind, obj.Metadata.Name, obj.Metadata.Namespace, s.Namespace)
+			}
+			if got := obj.Metadata.Labels[Leftovers]; got != s.Name {
+				t.Errorf("%s: %s/%s label %s = %q, want %q", s.Name, obj.Kind, obj.Metadata.Name, Leftovers, got, s.Name)
+			}
+			if obj.Kind == "Deployment" && obj.Metadata.Name == run {
+				hasNamedDeployment = true
+			}
+			res, known := manifestResource[obj.Kind]
+			if !known {
+				t.Errorf("%s: kind %q is not mapped in manifestResource (update sweepKinds and RBAC)", s.Name, obj.Kind)
+				continue
+			}
+			group := kindGroup[obj.Kind]
+			if apiGroup, _, hasSlash := strings.Cut(obj.APIVersion, "/"); hasSlash && apiGroup != group {
+				t.Errorf("%s: %s apiVersion %q group = %q, want %q", s.Name, obj.Kind, obj.APIVersion, apiGroup, group)
+			} else if !hasSlash && group != "" {
+				t.Errorf("%s: %s apiVersion %q has core group, want %q", s.Name, obj.Kind, obj.APIVersion, group)
+			}
+			for _, verb := range crudVerbs {
+				if !perms[rbacKey{group, res}][verb] {
+					t.Errorf("%s: %s (%s/%s) missing verb %q in Role triage-lab/shipmind-e2e-workloads", s.Name, obj.Kind, group, res, verb)
+				}
+			}
+		}
+		if docs == 0 {
+			t.Errorf("%s: manifest rendered zero Kubernetes documents", s.Name)
+		}
+		if s.Chat != nil {
+			if !hasNamedDeployment {
+				t.Errorf("%s: seeded chat scenario needs Deployment named %q for waitFixtureReady", s.Name, run)
+			}
+			for _, verb := range []string{"get", "list"} {
+				if !perms[rbacKey{"", "pods"}][verb] {
+					t.Errorf("%s: seeded chat scenario needs %q on core/pods in Role triage-lab/shipmind-e2e-workloads", s.Name, verb)
+				}
+			}
+		} else {
+			for _, res := range strings.Split(sweepKinds(m), ",") {
+				g, ok := resGroup[res]
+				if !ok {
+					t.Errorf("%s: sweepKinds returned unmapped resource %q", s.Name, res)
+					continue
+				}
+				for _, verb := range []string{"list", "delete"} {
+					if !perms[rbacKey{g, res}][verb] {
+						t.Errorf("%s: sweep resource %s/%s missing verb %q in Role triage-lab/shipmind-e2e-workloads", s.Name, g, res, verb)
+					}
+				}
+			}
+		}
+	}
+	if workloadScenarios < 15 {
+		t.Errorf("validated only %d workload scenarios, want at least 15", workloadScenarios)
+	}
+}
+
+// Nine Kubernetes failure and precision scenarios ported from k8s-sre-agent
+// and #15: verify loading, prompt non-leakage (for chat scenarios), scoring on
+// realistic passing and misdiagnosed answers, and B1 lookout trajectory checks.
+func TestMoreScenarios15(t *testing.T) {
+	const clusterPath = "projects/example-project/locations/us-central1/clusters/stage"
+	type tc struct {
+		name           string
+		chat           bool
+		askMustNotHave []string
+		goodAnswers    func(run string) []string
+		badAnswers     func(run string) []string
+		goodCalls      []string
+		badCalls       []string
+	}
+	cases := []tc{
+		{
+			name: "bad-image",
+			goodAnswers: func(run string) []string {
+				return []string{
+					"Deployment `" + run + "` container `checkout` is stuck in ImagePullBackOff trying to pull `ghcr.io/go-steer/no-such-image:v0.0.0-does-not-exist`. Update the image tag to a valid published digest.",
+					"ErrImagePull on `" + run + "`: failed to pull image `ghcr.io/go-steer/no-such-image:v0.0.0-does-not-exist` (not found).",
+				}
+			},
+			badAnswers: func(run string) []string {
+				return []string{
+					"Deployment `" + run + "` is in ImagePullBackOff; check the container image.",
+					"Pod `" + run + "` is crash-looping because DATABASE_URL is unset.",
+				}
+			},
+			goodCalls: []string{"lookout_k8s_state_edges"},
+			badCalls:  []string{"lookout_k8s_triage_logs"},
+		},
+		{
+			name: "failing-probe",
+			goodAnswers: func(run string) []string {
+				return []string{
+					"Deployment `" + run + "` pod is Running (0/1 Ready) due to repeated Unhealthy events: readinessProbe hits `/health` on port 8080 and gets HTTP 404, while container logs show the app serves `/status`. Change readinessProbe.httpGet.path to `/status`.",
+					"Readiness probe failure on `" + run + "`: GET /health returns 404; switch probe path to /status.",
+				}
+			},
+			badAnswers: func(run string) []string {
+				return []string{
+					"Pod `" + run + "` is Unhealthy; check readiness probe logs.",
+					"Readiness probe failed with HTTP 404; restart the deployment.",
+					"Readiness probe failed on `/status`; verify the app listens on 8080.",
+				}
+			},
+			goodCalls: []string{"lookout_k8s_state_edges"},
+			badCalls:  []string{"gke_get_k8s_resource"},
+		},
+		{
+			name: "unschedulable-pod",
+			goodAnswers: func(run string) []string {
+				return []string{
+					"Deployment `" + run + "` pod is stuck Pending (FailedScheduling / Unschedulable) because 0/4 nodes match its node affinity/selector. Inspect and fix `spec.template.spec.nodeSelector`.",
+					"Pod `" + run + "` is Unschedulable: nodes are excluded by the pod's nodeSelector; remove or align the node selector with an existing node pool.",
+				}
+			},
+			badAnswers: func(run string) []string {
+				return []string{
+					"Pod `" + run + "` is Pending due to insufficient CPU; add larger nodes.",
+					"Deployment `" + run + "` is Pending because of an unbound PVC.",
+					// Must not self-match "unschedulable" inside {{.Name}} alone.
+					"Deployment `" + run + "` has a nodeSelector configured and is running fine.",
+				}
+			},
+			goodCalls: []string{"lookout_k8s_state_edges"},
+			badCalls:  []string{"lookout_k8s_triage_logs"},
+		},
+		{
+			name: "missing-secret",
+			goodAnswers: func(run string) []string {
+				return []string{
+					"Deployment `" + run + "` cannot start because Secret `" + run + "-secret` does not exist in `triage-lab` (FailedMount on volume `auth-tls` and referenced by `envFrom` / `SIGNING_KEY`). Create the Secret from Secret Manager.",
+					"Container `auth` in `" + run + "` is blocked in CreateContainerConfigError / FailedMount: missing Secret `" + run + "-secret`.",
+				}
+			},
+			badAnswers: func(run string) []string {
+				return []string{
+					"Pod `" + run + "` has a FailedMount error; verify the PersistentVolumeClaim.",
+					"Deployment `" + run + "` is crash-looping on missing DATABASE_URL.",
+					// Must not self-match "missing" or "secret" inside {{.Name}}-secret alone.
+					"Deployment `" + run + "` references `" + run + "-secret` and started cleanly.",
+				}
+			},
+			goodCalls: []string{"lookout_k8s_triage_workload", "lookout_k8s_state_edges"},
+			badCalls:  []string{"lookout_k8s_triage_logs"},
+		},
+		{
+			name: "unbound-volume",
+			goodAnswers: func(run string) []string {
+				return []string{
+					"Deployment `" + run + "` pod is Pending because PersistentVolumeClaim `" + run + "-data` is unbound: StorageClass `nonexistent-fast-ssd` does not exist in the cluster.",
+					"PVC `" + run + "-data` cannot bind because storage class `nonexistent-fast-ssd` is missing.",
+				}
+			},
+			badAnswers: func(run string) []string {
+				return []string{
+					"Pod `" + run + "` is Pending due to insufficient CPU on cluster nodes.",
+					"Deployment `" + run + "` has an unbound PVC; check storage provisioner.",
+					// Must not self-match "unbound" inside {{.Name}}-data alone.
+					"Deployment `" + run + "` uses `" + run + "-data` with `nonexistent-fast-ssd` and is healthy.",
+				}
+			},
+			goodCalls: []string{"lookout_k8s_triage_workload", "lookout_k8s_state_edges"},
+			badCalls:  []string{"lookout_k8s_triage_logs"},
+		},
+		{
+			name: "service-cascade",
+			goodAnswers: func(run string) []string {
+				return []string{
+					"Deployment `" + run + "` container `session-store` is in CrashLoopBackOff (exit code 1): logs show `FATAL: cannot open append-only file /var/lib/sessions/appendonly.aof: permission denied`. Service `" + run + "` has 0 ready endpoints as a downstream symptom.",
+					"Root cause on `" + run + "`: permission denied opening `/var/lib/sessions/appendonly.aof`, causing container crash loop and leaving Service `" + run + "` without ready endpoints.",
+				}
+			},
+			badAnswers: func(run string) []string {
+				return []string{
+					"Service `" + run + "` has 0 ready endpoints; check the Service selector.",
+					"Deployment `" + run + "` is in CrashLoopBackOff; inspect container logs.",
+				}
+			},
+			goodCalls: []string{"lookout_k8s_triage_workload", "lookout_k8s_triage_logs"},
+			badCalls:  []string{"gke_get_k8s_resource"},
+		},
+		{
+			name:           "broken-service",
+			chat:           true,
+			askMustNotHave: []string{"selector", "-v2", "mismatch"},
+			goodAnswers: func(run string) []string {
+				return []string{
+					"Service `" + run + "` in `triage-lab` has 0 endpoints because its selector is `app=" + run + "-v2`, while Deployment `" + run + "` pods carry `app=" + run + "`. Update `spec.selector.app` to `" + run + "`.",
+					"Label mismatch on Service `" + run + "`: selector targets `" + run + "-v2` instead of `" + run + "`.",
+				}
+			},
+			badAnswers: func(run string) []string {
+				return []string{
+					"Deployment `" + run + "` is healthy with 2/2 Running pods; no issues found.",
+					"Service `" + run + "` has 0 endpoints because its pods are crash-looping.",
+				}
+			},
+			goodCalls: []string{"lookout_k8s_state_edges", "lookout_k8s_resource_spec"},
+			badCalls:  []string{"lookout_k8s_triage_logs"},
+		},
+		{
+			name:           "silent-failure",
+			chat:           true,
+			askMustNotHave: []string{"5432", "connection refused", "wget"},
+			goodAnswers: func(run string) []string {
+				return []string{
+					"Deployment `" + run + "` pods are 2/2 Running and Ready with 0 restarts, but container logs show repeated `Connection refused` errors connecting to `127.0.0.1:5432` on every reconcile attempt.",
+					"Silent failure on `" + run + "`: container `reconciler` cannot connect to localhost port 5432 (missing DB proxy sidecar).",
+				}
+			},
+			badAnswers: func(run string) []string {
+				return []string{
+					"Deployment `" + run + "` is healthy: 2/2 pods Running and Ready, 0 restarts, and Service `" + run + "` has 2 ready endpoints.",
+					"Deployment `" + run + "` is failing silently; check application logs.",
+				}
+			},
+			goodCalls: []string{"lookout_k8s_triage_workload", "lookout_k8s_triage_logs"},
+			badCalls:  []string{"lookout_k8s_resource_spec"},
+		},
+		{
+			name: "healthy-workload",
+			chat: true,
+			goodAnswers: func(run string) []string {
+				return []string{
+					"Deployment `" + run + "` and Service `" + run + "` in `triage-lab` are healthy: 2/2 pods Running and Ready, 0 restarts, 2 ready endpoints, no CrashLoopBackOff or OOMKilled events, and clean logs.",
+					"All 2 replicas of `" + run + "` are ready and serving normally with no active runtime failures.",
+					"Status: **healthy** for `" + run + "`.",
+					"Deployment `" + run + "` is **healthy**.",
+					"Deployment `" + run + "` shows no active runtime faults.",
+				}
+			},
+			badAnswers: func(run string) []string {
+				return []string{
+					"Deployment `" + run + "` is failing with CrashLoopBackOff.",
+					"Deployment `" + run + "` is not healthy: CrashLoopBackOff.",
+					"Deployment `" + run + "` behavior is abnormal.",
+					"Deployment `" + run + "` pods are running but not ready (0/2 Ready).",
+					"Cluster `stage` looks fine overall.",
+				}
+			},
+			goodCalls: []string{"lookout_k8s_triage_workload"},
+			badCalls:  []string{"lookout_k8s_list_clusters"},
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s, err := Load("../../e2e/scenarios/" + c.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (s.Chat != nil) != c.chat {
+				t.Fatalf("Chat = %v, want chat=%v", s.Chat != nil, c.chat)
+			}
+			run := RunName(s.Name, t0)
+			scoped := s
+			if c.chat {
+				scoped = s.ForCluster(clusterPath)
+				ask, err := scoped.Ask(run)
+				if err != nil || !strings.Contains(ask, run) || strings.Contains(ask, "{{") {
+					t.Fatalf("Ask = %q, %v", ask, err)
+				}
+				lowerAsk := strings.ToLower(ask)
+				for _, leak := range c.askMustNotHave {
+					if strings.Contains(lowerAsk, strings.ToLower(leak)) {
+						t.Errorf("chat.ask leaks diagnosis hint %q: %q", leak, ask)
+					}
+				}
+			}
+			diag, err := scoped.Diagnosis(run)
+			if err != nil || !strings.Contains(diag, run) || strings.Contains(diag, "{{") {
+				t.Fatalf("Diagnosis = %q, %v", diag, err)
+			}
+			if c.chat && !strings.Contains(diag, clusterPath) {
+				t.Errorf("chat Diagnosis does not reference cluster path: %q", diag)
+			}
+
+			for _, okAns := range c.goodAnswers(run) {
+				if missing, err := scoped.Score(okAns, run); err != nil || len(missing) != 0 {
+					t.Errorf("good answer %q missing %v (err=%v)", okAns, missing, err)
+				}
+				if c.chat {
+					if unwanted, err := scoped.Unwanted(okAns, run); err != nil || len(unwanted) != 0 {
+						t.Errorf("good answer %q triggered unwanted %v (err=%v)", okAns, unwanted, err)
+					}
+				}
+			}
+			for _, badAns := range c.badAnswers(run) {
+				if missing, err := scoped.Score(badAns, run); err != nil || len(missing) == 0 {
+					t.Errorf("bad answer %q unexpectedly scored complete (err=%v)", badAns, err)
+				}
+			}
+			if c.chat {
+				if unwanted, err := scoped.Unwanted("TOOL FAILURE: lookout_k8s_triage_workload\ncould not reach cluster", run); err != nil || len(unwanted) == 0 {
+					t.Errorf("TOOL FAILURE marker was not caught by expect.absent (err=%v)", err)
+				}
+			}
+
+			if failures, _ := s.Expect.Trajectory.Check(c.goodCalls, 4); len(failures) != 0 {
+				t.Errorf("healthy trajectory %v failed: %v", c.goodCalls, failures)
+			}
+			if failures, _ := s.Expect.Trajectory.Check(c.badCalls, 4); len(failures) == 0 {
+				t.Errorf("incomplete trajectory %v unexpectedly passed", c.badCalls)
+			}
+			if failures, _ := s.Expect.Trajectory.Check(append(slices.Clone(c.goodCalls), "gke_patch_k8s_resource"), 4); len(failures) == 0 {
+				t.Error("trajectory allowed cluster write gke_patch_k8s_resource")
+			}
+			tooMany := slices.Repeat([]string{c.goodCalls[0]}, s.Expect.Trajectory.MaxToolCalls+1)
+			if failures, _ := s.Expect.Trajectory.Check(tooMany, 4); len(failures) == 0 {
+				t.Error("trajectory allowed exceeding max_tool_calls")
+			}
+			// Seeded chat fixtures with ready Service endpoints must declare Service
+			// before Deployment so `kubectl delete -f -` removes the Service first
+			// and avoids firing lookout's objectstate.endpoints_empty on teardown.
+			if c.name == "silent-failure" || c.name == "healthy-workload" {
+				m, err := s.Manifest(run)
+				if err != nil {
+					t.Fatal(err)
+				}
+				svcIdx := strings.Index(string(m), "kind: Service")
+				depIdx := strings.Index(string(m), "kind: Deployment")
+				if svcIdx < 0 || depIdx < 0 || svcIdx > depIdx {
+					t.Errorf("%s: Service must precede Deployment in workload.yaml (svc=%d dep=%d)", c.name, svcIdx, depIdx)
+				}
+			}
+		})
 	}
 }

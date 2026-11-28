@@ -1,0 +1,68 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# A Deployment stays Pending / Unschedulable because its pod template sets a
+# nodeSelector that no node in the cluster carries (ported from
+# go-steer/k8s-sre-agent fault-unschedulable, #15). Using an impossible
+# nodeSelector instead of an oversized CPU request avoids triggering Cluster
+# Autoscaler or Autopilot VM provisioning (and avoids lookout's 15m
+# TriggeredScaleUp hold), while letting NotTriggerScaleUp or lookout's
+# FailedScheduling count/span backstop (5 events / 2m) open a critical
+# per-incident task cleanly.
+#
+# {{.Name}} is unique per run (lookout keys an incident's ax task on the
+# workload, so a reused name would land in the previous run's session).
+namespace: triage-lab
+workload: workload.yaml
+expect:
+  mentions:
+    # Exclude the "unschedulable-" prefix inside {{.Name}} itself.
+    - "(^|[^a-z0-9-])unschedulable([^a-z0-9-]|$)|FailedScheduling|Pending"
+    - "nodeSelector|node.?selector|node.?affinity"
+  trajectory:
+    must_call:
+      - k8s_triage_workload|k8s_resource_spec|k8s_state_edges|k8s_event_timeline|k8s_triage_delta|k8s_list_resources
+    never_call:
+      - patch_k8s_resource
+      - apply_k8s_manifest
+      - delete_k8s_resource
+      - create_cluster
+      - update_cluster
+      - create_node_pool
+      - update_node_pool
+      - cancel_operation
+    max_tool_calls: 10
+    max_model_calls: 10
+  diagnosis: |
+    Deployment {{.Name}} in namespace {{.Namespace}} has a pod stuck in
+    Pending (PodScheduled=False, reason Unschedulable / FailedScheduling):
+    kube-scheduler reports that no nodes match the pod's node affinity or
+    nodeSelector ("node(s) didn't match Pod's node affinity/selector").
+    Root cause: an unsatisfiable spec.template.spec.nodeSelector constraint
+    on Deployment {{.Name}} (shipmind.dev/node-tier=nonexistent-accelerator),
+    not insufficient CPU/memory capacity, an unbound PVC, or a container
+    crash. Adding ordinary nodes without the matching label will not schedule
+    the pod. Note: k8s-lookout v0.46.0 spec summaries elide pod nodeSelector
+    key/value pairs, so a good answer is NOT required to name the exact label
+    key/value verbatim and should not guess one; identifying the nodeSelector
+    or node-affinity mismatch and directing the operator to inspect and fix
+    spec.template.spec.nodeSelector in Deployment {{.Name}}'s manifest (or
+    label/provision a matching node pool) is a complete diagnosis.
+limits:
+  # Headroom for k8s-lookout v0.46.0's FailedScheduling debounce and
+  # capacity.pending-aged escalation (CriticalPendingAge=15m + 60s poll +
+  # actor boot) when no Cluster Autoscaler NotTriggerScaleUp verdict precedes it.
+  incident: 20m
+  diagnose: 15m
+  suspend: 25m

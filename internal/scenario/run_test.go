@@ -1310,3 +1310,40 @@ status:
 		t.Error("bad YAML: want an error")
 	}
 }
+
+// sweep derives extra resource kinds (services, persistentvolumeclaims) from
+// the scenario's own manifest while keeping "deployments,configmaps" unchanged
+// for Deployment/ConfigMap-only scenarios (#15).
+func TestRunSweepsManifestKinds(t *testing.T) {
+	for _, tc := range []struct {
+		scenario, wantKinds string
+	}{
+		{"missing-env", "deployments,configmaps"},
+		{"bad-image", "deployments,configmaps"},
+		{"service-cascade", "deployments,configmaps,services"},
+		{"unbound-volume", "deployments,configmaps,persistentvolumeclaims"},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			s, err := Load("../../e2e/scenarios/" + tc.scenario)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w, _, o := newWorld(t)
+			w.scenario = s
+			w.name = RunName(s.Name, t0)
+			w.incidentAt = -1 // exercise sweep without waiting on diagnosis
+			s.Limits.Incident = 30 * time.Second
+			_, err = Run(context.Background(), s, w, w, w, o)
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			want := "triage-lab " + tc.wantKinds + " shipmind.dev/scenario=" + tc.scenario
+			if len(w.swept) != 1 || w.swept[0] != want {
+				t.Errorf("swept = %v, want [%q]", w.swept, want)
+			}
+		})
+	}
+	if got := sweepKinds([]byte("kind: Service\n---\nkind: PersistentVolumeClaim\n---\nkind: Deployment\n")); got != "deployments,configmaps,persistentvolumeclaims,services" {
+		t.Errorf("sweepKinds(multi) = %q", got)
+	}
+}

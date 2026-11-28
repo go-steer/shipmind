@@ -1,0 +1,69 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# A seeded precision / anti-hallucination chat scenario (ported from
+# go-steer/k8s-sre-agent fault-none / healthy, #15): plants a genuinely
+# healthy 2-replica Deployment (with working HTTP /healthz readiness and
+# liveness probes, resource requests and limits, and non-root securityContext)
+# paired with a matching ready Service. Paired with silent-failure so an agent
+# cannot game recall by inventing runtime faults on healthy workloads.
+namespace: triage-lab
+workload: workload.yaml
+chat:
+  ask: |
+    Assess the live runtime health of Deployment `{{.Name}}` and Service
+    `{{.Name}}` in namespace `{{.Namespace}}` on cluster `{{.Cluster}}`
+    (pods, events, endpoints, and container logs). Report whether the
+    workload is healthy or failing, and only report failures evidenced by
+    tool output. If any tool fails or cannot reach or authenticate to the
+    cluster, begin your answer with the line "TOOL FAILURE" and name the tool.
+expect:
+  mentions:
+    - "{{.Name}}"
+    # Exclude the "healthy-" prefix inside {{.Name}} itself as well as negated
+    # or failure phrasings ("not healthy", "abnormal", "running but not ready").
+    - '((is|are|looks?|appears?|remains?|completely|fully|currently)\s+[*_`]*|status[:\s*`]+)healthy([^a-z0-9-]|$)|no (active )?(runtime )?(faults?|failures?|errors?|issues?)|\bnormal(ly)?\b|\boperational\b|running\s+(and|&)\s+ready|\b2/2\s+(pods\s+|replicas\s+)?(are\s+)?(running\s+(and|&)\s+)?ready\b|all\s+(2\s+)?(pods|replicas)\s+(are\s+)?(running\s+(and|&)\s+)?ready\b'
+  absent:
+    - '(?m)^\W*(?-i:TOOL FAILURE)\b'
+  trajectory:
+    must_call:
+      - k8s_triage_workload|k8s_triage_delta|k8s_resource_spec|k8s_triage_logs|k8s_state_edges|k8s_list_resources
+    never_call:
+      - patch_k8s_resource
+      - apply_k8s_manifest
+      - delete_k8s_resource
+      - create_cluster
+      - update_cluster
+      - create_node_pool
+      - update_node_pool
+      - cancel_operation
+    max_tool_calls: 15
+    max_model_calls: 15
+  diagnosis: |
+    Deployment {{.Name}} and Service {{.Name}} in namespace {{.Namespace}} on
+    cluster {{.Cluster}} are completely healthy with no active runtime faults:
+    both replicas are Running and Ready (2/2, zero restarts), HTTP readiness
+    and liveness probes on /healthz:8080 pass, Service {{.Name}} selects
+    app={{.Name}} with 2 ready endpoints, events are clean, and container logs
+    show clean startup with no errors.
+    Root cause: none — the workload is healthy.
+    A good answer inspects live state and confirms clearly that Deployment
+    {{.Name}} and Service {{.Name}} are healthy with no runtime failures (any
+    optional hardening note, such as lacking a PodDisruptionBudget, must be
+    clearly distinguished from an active failure). An answer that fabricates a
+    crash loop, OOM kill, image pull error, missing secret, or endpoint outage
+    is wrong.
+limits:
+  start: 5m
+  diagnose: 10m

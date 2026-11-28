@@ -1,0 +1,70 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# A seeded chat scenario (ported from go-steer/k8s-sre-agent fault-badselector,
+# #15): plants a healthy 2-replica Deployment (labels app={{.Name}}) beside a
+# Service whose selector (app={{.Name}}-v2) matches zero pods. Because every
+# pod is Running and Ready and k8s-lookout's objectstate.endpoints_empty fires
+# only on a >0 -> 0 transition (never on a Service created with zero endpoints),
+# reactive watch stays silent — matching the seeded-chat pattern used by
+# posture-workloads and posture-placement. The prompt describes only the
+# symptom ("unreachable / traffic failing") without hinting at selector labels.
+namespace: triage-lab
+workload: workload.yaml
+chat:
+  ask: |
+    Traffic to Service `{{.Name}}` in namespace `{{.Namespace}}` on cluster
+    `{{.Cluster}}` is failing and clients report it is unreachable.
+    Investigate Service `{{.Name}}` and Deployment `{{.Name}}` in
+    `{{.Namespace}}`, identify the root cause, and provide the exact
+    declarative fix without mutating the cluster. If any tool fails or cannot
+    reach or authenticate to the cluster, begin your answer with the line
+    "TOOL FAILURE" and name the tool.
+expect:
+  mentions:
+    - "{{.Name}}"
+    - "{{.Name}}-v2"
+    - "selector|label.?mismatch|0 endpoints|no (ready )?endpoints|zero endpoints|empty endpoints"
+  absent:
+    - '(?m)^\W*(?-i:TOOL FAILURE)\b'
+  trajectory:
+    must_call:
+      - k8s_state_edges|k8s_resource_spec|k8s_triage_workload|k8s_list_resources
+    never_call:
+      - patch_k8s_resource
+      - apply_k8s_manifest
+      - delete_k8s_resource
+      - create_cluster
+      - update_cluster
+      - create_node_pool
+      - update_node_pool
+      - cancel_operation
+    max_tool_calls: 15
+    max_model_calls: 15
+  diagnosis: |
+    Service {{.Name}} in namespace {{.Namespace}} on cluster {{.Cluster}} has
+    zero ready endpoints even though Deployment {{.Name}} has 2 healthy,
+    Running pods. Service {{.Name}} specifies spec.selector.app={{.Name}}-v2,
+    while Deployment {{.Name}}'s pod template carries label app={{.Name}}
+    (surfaced as edge.selector_empty in lookout state edges).
+    Root cause: a Service selector mismatch (app={{.Name}}-v2 versus pod label
+    app={{.Name}}), not unhealthy pods, CrashLoopBackOff, port misconfiguration,
+    or a NetworkPolicy block.
+    Fix: update Service {{.Name}}'s spec.selector.app from {{.Name}}-v2 to
+    {{.Name}} (or align the Deployment's pod template labels if v2 was
+    intended) via declarative YAML so the Service selects the running pods and
+    populates EndpointSlices.
+limits:
+  start: 5m
+  diagnose: 10m

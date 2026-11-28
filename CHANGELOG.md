@@ -10,6 +10,34 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ### Added
 
+- Expanded `e2e/scenarios/` with nine new Kubernetes failure and precision
+  scenarios (ported from `go-steer/k8s-sre-agent` and #15), each carrying
+  `shipmind.dev/scenario` labels, B1 `lookout` `expect.trajectory` bounds and
+  write guards, and `expect.diagnosis` judge ground truth:
+  - Reactive incident scenarios (`shipmind scenario run`): `bad-image`
+    (`ImagePullBackOff` on a nonexistent GHCR image tag), `failing-probe`
+    (`readinessProbe` HTTP 404 on `/health` vs server `/status`, triggering
+    `Unhealthy` without crashing and staying visible past `k8s-lookout`'s
+    default `ProbePatterns` stripper), `unschedulable-pod` (unsatisfiable
+    `nodeSelector` triggering `FailedScheduling` without risking GKE autoscaler
+    scale-up), `missing-secret` (nonexistent Secret referenced via `envFrom`,
+    `secretKeyRef`, and volume mount for immediate `FailedMount` with no
+    `secrets` RBAC required), `unbound-volume` (PVC naming a nonexistent
+    `StorageClass` to catch reflexive CPU-pressure misdiagnosis on `Pending`
+    pods), and `service-cascade` (crash-looping container behind a matching
+    `Service` separating root cause from zero-ready-endpoints symptom).
+  - Seeded chat scenarios (`shipmind scenario canary`): `broken-service`
+    (healthy Deployment paired with a mismatched `Service` selector),
+    `silent-failure` (2/2 Ready pods with ready Service endpoints logging
+    continuous `Connection refused` on `127.0.0.1:5432`), and
+    `healthy-workload` (healthy 2-replica Deployment and matching Service as an
+    anti-hallucination precision baseline).
+- Extended `Role/shipmind-e2e-workloads` in `deploy/e2e/substrate/e2e.yaml`
+  (namespace `triage-lab` only) with `services` and `persistentvolumeclaims`
+  CRUD plus read-only `pods` (`get`, `list` for seeded chat fixture readiness),
+  and taught `internal/scenario` leftover sweeping (`sweepKinds`) to include
+  manifest-declared `services` and `persistentvolumeclaims` alongside
+  `deployments,configmaps` (#15).
 - Added `shipmind scenario regrade` (`internal/scenario`, `internal/archive`,
   `cmd/shipmind`, #91): applies today's scenario checks (`expect.mentions`,
   `expect.absent`, `expect.trajectory`, `expect.results`,
