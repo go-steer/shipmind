@@ -52,6 +52,7 @@ dev/ci/presubmits/verify-vendor-fresh  # re-vendor from the network, fail on any
 dev/ci/presubmits/verify-coverage   # per-package floors (dev/coverage-floors.txt)
 dev/ci/presubmits/verify-vuln       # govulncheck
 dev/ci/presubmits/verify-no-agent-attribution  # no assistant attribution
+dev/ci/presubmits/verify-action-pins  # third-party GitHub Actions SHA-pinned
 ```
 
 The default test run needs no network, no cluster and no credentials.
