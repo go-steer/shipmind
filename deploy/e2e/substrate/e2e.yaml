@@ -17,8 +17,9 @@
 # image. It breaks a workload in the scenario's namespace (triage-lab),
 # reads the agent's answer through Substrate's router, and deletes its
 # workload and task afterwards. Its permissions are exactly that: manage
-# Deployments and ConfigMaps in triage-lab, and read the agent's attach
-# token. The worker-drain scenario's right to delete worker pods is not
+# Deployments, ConfigMaps, Services and PersistentVolumeClaims (and read
+# Pods for seeded chat fixture readiness) in triage-lab, and read the agent's
+# attach token. The worker-drain scenario's right to delete worker pods is not
 # here: an overlay opts in with deploy/e2e/substrate/drain. The ax CLI reaches ax-server over the network; ax has no
 # per-caller authorization of its own.
 apiVersion: v1
@@ -42,8 +43,11 @@ rules:
     resources: ["deployments"]
     verbs: ["get", "list", "create", "patch", "delete"]
   - apiGroups: [""]
-    resources: ["configmaps"]
+    resources: ["configmaps", "services", "persistentvolumeclaims"]
     verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

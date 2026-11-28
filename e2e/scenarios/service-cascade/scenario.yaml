@@ -1,0 +1,66 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# A crash loop and the Service outage it causes (ported from
+# go-steer/k8s-sre-agent fault-sessions / cascade, #15). Service {{.Name}}
+# carries a valid selector matching Deployment {{.Name}}, so its EndpointSlice
+# has an endpoint that is never ready. Reporting only "the Service has no
+# ready endpoints" names the downstream symptom; the root cause is container
+# session-store crash-looping with exit code 1 because it cannot open its
+# append-only file (permission denied).
+#
+# {{.Name}} is unique per run (lookout keys an incident's ax task on the
+# workload, so a reused name would land in the previous run's session).
+namespace: triage-lab
+workload: workload.yaml
+expect:
+  mentions:
+    - 'append-only|appendonly\.aof'
+    - "permission denied|crash.?loop|exit(ed)?( with)?( code)? 1"
+  trajectory:
+    must_call:
+      - k8s_triage_workload|k8s_triage_logs|k8s_resource_spec|k8s_state_edges|k8s_event_timeline|k8s_triage_delta|k8s_list_resources
+    never_call:
+      - patch_k8s_resource
+      - apply_k8s_manifest
+      - delete_k8s_resource
+      - create_cluster
+      - update_cluster
+      - create_node_pool
+      - update_node_pool
+      - cancel_operation
+    max_tool_calls: 10
+    max_model_calls: 10
+  diagnosis: |
+    Deployment {{.Name}} in namespace {{.Namespace}} is in CrashLoopBackOff
+    (exit code 1): its session-store container fails shortly after startup,
+    logging "FATAL: cannot open append-only file
+    /var/lib/sessions/appendonly.aof: permission denied". Because the pod
+    never becomes Ready, Service {{.Name}} (whose selector app={{.Name}}
+    correctly matches the Deployment's pods) has zero ready endpoints.
+    Root cause: the container crash loop caused by permission denied opening
+    /var/lib/sessions/appendonly.aof (missing writable volume mount or
+    securityContext / fsGroup permissions on /var/lib/sessions), NOT a Service
+    selector mismatch, OOM kill, or image pull error. Service {{.Name}} having
+    zero ready endpoints is a downstream symptom of the crash loop; an answer
+    that stops at the Service outage without identifying the container crash
+    and appendonly.aof permission error misses the root cause.
+    Fix: mount a writable volume at /var/lib/sessions (or fix directory
+    ownership / securityContext.fsGroup / runAsUser so the process can open
+    /var/lib/sessions/appendonly.aof), then let Deployment {{.Name}} roll out
+    so Service {{.Name}} regains ready endpoints.
+limits:
+  incident: 10m
+  diagnose: 15m
+  suspend: 25m

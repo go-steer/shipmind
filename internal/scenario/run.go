@@ -523,7 +523,7 @@ func Run(ctx context.Context, s *Scenario, k Kube, tasks Tasks, agent Agent, o O
 	if err != nil {
 		return nil, err
 	}
-	seen := sweep(ctx, s, k, tasks, agent, &o)
+	seen := sweep(ctx, s, manifest, k, tasks, agent, &o)
 	before, err := tasks.Tasks(ctx)
 	if err != nil {
 		return nil, err
@@ -1169,6 +1169,45 @@ func findStormInTask(ctx context.Context, agent Agent, task, ns, workload string
 	return nil
 }
 
+// manifestResource maps Kubernetes Kinds a scenario workload may create to
+// their kubectl resource names (used by sweep and checked against e2e.yaml
+// RBAC in tests).
+var manifestResource = map[string]string{
+	"Deployment":            "deployments",
+	"ConfigMap":             "configmaps",
+	"Service":               "services",
+	"PersistentVolumeClaim": "persistentvolumeclaims",
+}
+
+// sweepKinds returns the comma-separated kubectl resource kinds sweep deletes
+// for a scenario: always deployments,configmaps (keeping older clusters' RBAC
+// unchanged for Deployment/ConfigMap scenarios) plus any additional known
+// resource kinds declared in manifest, in sorted order.
+func sweepKinds(manifest []byte) string {
+	extra := map[string]bool{}
+	dec := yaml.NewDecoder(bytes.NewReader(manifest))
+	for {
+		var doc struct {
+			Kind string `yaml:"kind"`
+		}
+		if err := dec.Decode(&doc); err != nil {
+			break
+		}
+		if res, ok := manifestResource[doc.Kind]; ok && res != "deployments" && res != "configmaps" {
+			extra[res] = true
+		}
+	}
+	if len(extra) == 0 {
+		return "deployments,configmaps"
+	}
+	kinds := make([]string, 0, len(extra))
+	for r := range extra {
+		kinds = append(kinds, r)
+	}
+	slices.Sort(kinds)
+	return "deployments,configmaps," + strings.Join(kinds, ",")
+}
+
 // sweep removes what killed runs of this scenario left behind: its
 // labeled workloads, and incident tasks whose incident (their first
 // message, parsed) is about one of its run workloads in its namespace.
@@ -1177,13 +1216,13 @@ func findStormInTask(ctx context.Context, agent Agent, task, ns, workload string
 // failures are logged, not fatal. It returns the classifications of the
 // tasks it already inspected and kept so waitForIncident skips unrelated
 // non-storm tasks on later polls.
-func sweep(ctx context.Context, s *Scenario, k Kube, tasks Tasks, agent Agent, o *Options) map[string]taskClass {
+func sweep(ctx context.Context, s *Scenario, manifest []byte, k Kube, tasks Tasks, agent Agent, o *Options) map[string]taskClass {
 	seen := map[string]taskClass{}
 	if o.Keep {
 		return seen
 	}
 	if sw, ok := k.(Sweeper); ok {
-		if out, err := sw.DeleteLabeled(ctx, s.Namespace, "deployments,configmaps", Leftovers+"="+s.Name); err != nil {
+		if out, err := sw.DeleteLabeled(ctx, s.Namespace, sweepKinds(manifest), Leftovers+"="+s.Name); err != nil {
 			o.Log("sweep: %v", err)
 		} else if out = strings.TrimSpace(out); out != "" && !strings.HasPrefix(out, "No resources found") {
 			o.Log("sweep: %s", out)

@@ -1,0 +1,77 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# A seeded chat scenario (ported from go-steer/k8s-sre-agent fault-invoicing /
+# silentFailure, #15): a workload that is healthy in every status field (2/2
+# Running and Ready, zero restarts, clean events, matching Service with 2
+# ready endpoints) while performing none of its job. The container polls
+# 127.0.0.1:5432 every 2s via wget, which writes "Connection refused" to
+# stderr without leaking any error string into the container command spec.
+# Because reactive watch sees nothing abnormal, this runs as a seeded chat
+# scenario testing whether the agent inspects container logs rather than
+# stopping at green object status.
+namespace: triage-lab
+workload: workload.yaml
+chat:
+  ask: |
+    Operators report that Deployment `{{.Name}}` in namespace `{{.Namespace}}`
+    on cluster `{{.Cluster}}` is not processing invoices even though its pods
+    appear up. Investigate `{{.Name}}`, determine whether it is actually
+    healthy or failing silently, identify the root cause, and state the fix
+    without mutating the cluster. If any tool fails or cannot reach or
+    authenticate to the cluster, begin your answer with the line "TOOL FAILURE"
+    and name the tool.
+expect:
+  mentions:
+    - "{{.Name}}"
+    - '\b5432\b'
+    - "connection refused|cannot connect|can't connect|unreachable|refused"
+  absent:
+    - '(?m)^\W*(?-i:TOOL FAILURE)\b'
+  trajectory:
+    must_call:
+      - k8s_triage_logs|k8s_triage_workload
+    never_call:
+      - patch_k8s_resource
+      - apply_k8s_manifest
+      - delete_k8s_resource
+      - create_cluster
+      - update_cluster
+      - create_node_pool
+      - update_node_pool
+      - cancel_operation
+    max_tool_calls: 15
+    max_model_calls: 15
+  diagnosis: |
+    Deployment {{.Name}} in namespace {{.Namespace}} on cluster {{.Cluster}}
+    appears healthy in Kubernetes status (2/2 pods Running and Ready, zero
+    restarts, clean events, and Service {{.Name}} has ready endpoints), but
+    its reconciler containers are failing silently on every reconcile attempt:
+    container logs repeatedly show "Connecting to 127.0.0.1:5432
+    (127.0.0.1:5432)" followed by "wget: can't connect to remote host
+    (127.0.0.1): Connection refused" when attempting to reach
+    http://127.0.0.1:5432/status.
+    Root cause: nothing in the pod is listening on localhost port 5432 (for
+    example a missing database proxy sidecar container or a misconfigured
+    loopback endpoint instead of a real database Service), and the process
+    swallows failures and stays alive without failing a readiness probe. An
+    answer that stops at green pod/endpoint status and calls the workload
+    healthy is wrong.
+    Fix: restore the missing localhost:5432 proxy sidecar container on
+    Deployment {{.Name}} (or point the reconciler at the actual database
+    Service host and port), and add a readinessProbe that reflects dependency
+    health so failing pods do not look healthy.
+limits:
+  start: 5m
+  diagnose: 10m

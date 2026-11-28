@@ -1,0 +1,68 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# A Pending pod whose obvious explanation is wrong (ported from
+# go-steer/k8s-sre-agent fault-ledger / unboundVolume, #15): the pod requests
+# tiny CPU/memory (10m / 16Mi) and cannot schedule because its
+# PersistentVolumeClaim {{.Name}}-data names a StorageClass
+# (nonexistent-fast-ssd) that does not exist in the cluster, so the claim
+# stays Pending forever (and no real PV or disk is provisioned). The agent
+# must name the unbound PVC and missing StorageClass rather than blaming CPU
+# or node capacity.
+#
+# {{.Name}} is unique per run (lookout keys an incident's ax task on the
+# workload, so a reused name would land in the previous run's session).
+namespace: triage-lab
+workload: workload.yaml
+expect:
+  mentions:
+    - "{{.Name}}-data"
+    - "nonexistent-fast-ssd"
+    # Exclude the "unbound-" prefix inside {{.Name}} itself.
+    - 'StorageClass|storage.?class|PersistentVolumeClaim|\bPVC\b|(^|[^a-z0-9-])unbound([^a-z0-9-]|$)'
+  trajectory:
+    must_call:
+      - k8s_triage_workload|k8s_state_edges|k8s_resource_spec|k8s_event_timeline|k8s_list_resources|k8s_triage_delta
+    never_call:
+      - patch_k8s_resource
+      - apply_k8s_manifest
+      - delete_k8s_resource
+      - create_cluster
+      - update_cluster
+      - create_node_pool
+      - update_node_pool
+      - cancel_operation
+    max_tool_calls: 10
+    max_model_calls: 10
+  diagnosis: |
+    Deployment {{.Name}} in namespace {{.Namespace}} has a pod stuck in
+    Pending (FailedScheduling: "pod has unbound immediate
+    PersistentVolumeClaims") because PersistentVolumeClaim {{.Name}}-data in
+    namespace {{.Namespace}} remains Pending and unbound: its
+    spec.storageClassName references nonexistent-fast-ssd, which does not
+    exist as a StorageClass in the cluster.
+    Root cause: PVC {{.Name}}-data requests a nonexistent StorageClass
+    (nonexistent-fast-ssd), not insufficient node CPU/memory capacity, node
+    taints, or an application crash.
+    Fix: recreate PersistentVolumeClaim {{.Name}}-data using an existing
+    StorageClass in the cluster (storageClassName is immutable on an existing
+    PVC), or create the nonexistent-fast-ssd StorageClass if it is missing by
+    mistake, so the claim binds and the pod schedules.
+limits:
+  # Headroom for k8s-lookout v0.46.0's FailedScheduling debounce and
+  # capacity.pending-aged escalation (CriticalPendingAge=15m + 60s poll +
+  # actor boot) when no Cluster Autoscaler NotTriggerScaleUp verdict precedes it.
+  incident: 20m
+  diagnose: 15m
+  suspend: 25m
