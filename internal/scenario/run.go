@@ -1287,13 +1287,28 @@ func lenEvents(t *Transcript) int {
 	return len(t.Events)
 }
 
+// runnerCommit is the shipmind commit injected at build time via
+// -ldflags "-X github.com/go-steer/shipmind/internal/scenario.runnerCommit=<sha>"
+// (images/e2e-runner/Dockerfile), where the image is built without .git
+// metadata so debug.ReadBuildInfo carries no vcs.revision (#92).
+var runnerCommit string
+
+// readBuildInfo is debug.ReadBuildInfo; tests replace it.
+var readBuildInfo = debug.ReadBuildInfo
+
 // runnerRevision is the shipmind commit the runner was built from, when
-// the build recorded it.
+// the build recorded it. It prefers runnerCommit (set via -ldflags) and
+// falls back to debug.ReadBuildInfo's vcs.revision for local builds.
 func runnerRevision() string {
-	if bi, ok := debug.ReadBuildInfo(); ok {
+	if rev := strings.TrimSpace(runnerCommit); rev != "" {
+		return rev
+	}
+	if bi, ok := readBuildInfo(); ok && bi != nil {
 		for _, kv := range bi.Settings {
 			if kv.Key == "vcs.revision" {
-				return kv.Value
+				if rev := strings.TrimSpace(kv.Value); rev != "" {
+					return rev
+				}
 			}
 		}
 	}

@@ -186,6 +186,11 @@ func newChatWorld(t *testing.T) (*chatWorld, *Scenario, ChatRun, Options) {
 }
 
 func TestRunChatPasses(t *testing.T) {
+	const chatStampedCommit = "abcdef0123456789abcdef0123456789abcdef01"
+	prevCommit := runnerCommit
+	runnerCommit = chatStampedCommit
+	t.Cleanup(func() { runnerCommit = prevCommit })
+
 	w, s, run, o := newChatWorld(t)
 	var logs []string
 	o.Log = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
@@ -221,6 +226,10 @@ func TestRunChatPasses(t *testing.T) {
 	if arch.dir == "" || arch.files["transcript.sse"] == nil || arch.files["usage.json"] == nil ||
 		!strings.Contains(string(arch.files["meta.json"]), `"kind": "chat"`) || !strings.Contains(string(arch.files["result.json"]), `"pass": true`) {
 		t.Errorf("archive %q: %d files", arch.dir, len(arch.files))
+	}
+	var chatMeta map[string]any
+	if err := json.Unmarshal(arch.files["meta.json"], &chatMeta); err != nil || chatMeta["runner"] != chatStampedCommit {
+		t.Errorf("chat archived meta %v, %v; want runner %q", chatMeta, err, chatStampedCommit)
 	}
 	if !slices.ContainsFunc(logs, func(l string) bool { return strings.HasPrefix(l, "trajectory: 2 tool calls") }) {
 		t.Errorf("logs %v", logs)

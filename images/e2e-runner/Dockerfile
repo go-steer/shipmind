@@ -16,9 +16,11 @@
 # the ax CLI (from the ax fork at versions.yaml's ax pin), static lookout
 # (-tags allproviders) and leeway (from their pins in versions.yaml), and
 # kubectl, plus the scenarios, for running `shipmind scenario run -in-cluster`
-# and `shipmind audit run -in-cluster` as CronJobs (#127). The build arguments
-# come from images/e2e-runner/build-args.sh; none has a default, so a missing
-# one fails the build.
+# and `shipmind audit run -in-cluster` as CronJobs (#127). The version build
+# arguments come from images/e2e-runner/build-args.sh; none has a default, so
+# a missing one fails the build. RUNNER_COMMIT is optional (passed by
+# images.yml from github.sha) and stamps the shipmind commit recorded in
+# archived meta.json (#92).
 
 ARG GO_VERSION
 ARG AX_GO_VERSION
@@ -31,7 +33,10 @@ COPY cmd ./cmd
 COPY internal ./internal
 ARG TARGETOS
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w" -o /out/shipmind ./cmd/shipmind
+ARG RUNNER_COMMIT=""
+RUN ldflags="-s -w" \
+ && if [ -n "$RUNNER_COMMIT" ]; then ldflags="$ldflags -X 'github.com/go-steer/shipmind/internal/scenario.runnerCommit=${RUNNER_COMMIT}'"; fi \
+ && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "$ldflags" -o /out/shipmind ./cmd/shipmind
 
 FROM --platform=$BUILDPLATFORM golang:${AX_GO_VERSION}-alpine AS ax
 ARG AX_REPO
