@@ -340,6 +340,12 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ### Changed
 
+- Pinned `e2e-runner` (`6f03ae2@sha256:ca0cfa57`: loopback TLS
+  `CredentialBroker` kubeconfig for `shipmind audit run` posture sweeps,
+  build-time `meta.json` runner commit stamping, `shipmind scenario regrade`
+  and version/model trends, 9 Kubernetes failure and precision scenarios, and
+  per-actor `kubectl ate proxy actor` workstation tunnels) in `versions.yaml`
+  and `deploy/` (#160, #162, #163, #164, #165).
 - Workstation `shipmind scenario run -context <ctx>` runs now reach Substrate
   actors automatically through per-actor `kubectl ate proxy actor` tunnels
   (`internal/scenario.ActorProxy`, talking plain HTTP to localhost with
