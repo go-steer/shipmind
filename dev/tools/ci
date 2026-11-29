@@ -48,6 +48,9 @@ STEPS=(
   # (skips the commit scan when there is no origin/main, as in CI's
   # shallow checkout — the agent-attribution workflow is the PR gate).
   "attribution dev/tools/verify-no-agent-attribution"
+  # Every third-party `uses:` under .github/workflows/ and .github/actions/
+  # must be pinned to a full 40-hex commit SHA with a `# <tag>` comment.
+  "action-pins dev/tools/verify-action-pins"
   "format    dev/tools/verify-go-format"
   "vet       dev/tools/vet"
   "build     dev/tools/build"

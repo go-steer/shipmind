@@ -1,0 +1,20 @@
+# Paths that define the merge and CI gate and must not merge on surveyor's
+# approval alone.
+#
+# How this protects itself:
+#   - GitHub reads CODEOWNERS from the PR's base branch, so a PR that edits
+#     this file is judged by the version already on main.
+#   - GitHub Apps cannot be code owners, so a bot approval can never satisfy
+#     an entry here.
+#   - These entries take effect once the main-branch ruleset enables
+#     "Require review from Code Owners" (see #141).
+#
+# There is deliberately no catch-all `*` entry: anything not listed merges on
+# surveyor's approval alone.
+
+/.github/CODEOWNERS         @mastersingh24
+/.github/workflows/         @mastersingh24
+/.github/dependabot.yml     @mastersingh24
+/.github/surveyor.yaml      @mastersingh24
+/dev/ci/                    @mastersingh24
+/dev/tools/.golangci.yml    @mastersingh24

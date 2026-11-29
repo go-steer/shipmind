@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Verify that every third-party `uses:` in .github/workflows/ and
+# .github/actions/ is pinned to a full 40-hex commit SHA with a trailing
+# `# <tag>` comment (#141). Ported from core-agent.
+#
+# Modes:
+#   verify-action-pins              # run --self-test, then check the repo
+#   verify-action-pins --self-test  # run fixture self-tests only
+
+set -euo pipefail
+. "$(dirname "$0")/common.sh"
+cd "$(repo_root)"
+
+CHECK_FILES=0
+CHECK_REFS=0
+_SELF_TEST_TMP=""
+
+cleanup_self_test() {
+  if [[ -n "$_SELF_TEST_TMP" && -d "$_SELF_TEST_TMP" ]]; then
+    find "$_SELF_TEST_TMP" -depth -delete 2>/dev/null || true
+  fi
+  _SELF_TEST_TMP=""
+}
+
+check_tree() {
+  local root="$1"
+  local failed=0
+  local checked_files=0
+  local checked_refs=0
+
+  local dirs=()
+  local d
+  for d in "$root/.github/workflows" "$root/.github/actions"; do
+    [[ -d "$d" ]] && dirs+=("$d")
+  done
+  if [[ "${#dirs[@]}" -eq 0 ]]; then
+    CHECK_FILES=0
+    CHECK_REFS=0
+    return 0
+  fi
+
+  local uses_re='^(-[[:space:]]+)?("uses"|'\''uses'\''|uses)[[:space:]]*:[[:space:]]*(.*)$'
+  local flow_uses_re='[{,][[:space:]]*("uses"|'\''uses'\''|uses)[[:space:]]*:'
+  local local_re='^\./[A-Za-z0-9._/-]+([[:space:]]+#.*)?$'
+  local dotdot_re='(^|/)\.\.(/|$)'
+  local pin_re='^[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+@[0-9a-f]{40}[[:space:]]+#[[:space:]]+[^[:space:]]+([[:space:]].*)?$'
+
+  while IFS= read -r -d '' file; do
+    checked_files=$((checked_files + 1))
+    local lineno=0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      lineno=$((lineno + 1))
+      line="${line%$'\r'}"
+      # Strip leading whitespace; ignore comment lines.
+      local trimmed="${line#"${line%%[![:space:]]*}"}"
+      if [[ "$trimmed" == \#* ]]; then
+        continue
+      fi
+      # Match block-style `- uses: ...`, `uses: ...`, or quoted `"uses": ...` / `'uses': ...`.
+      if [[ "$trimmed" =~ $uses_re ]]; then
+        local rest="${BASH_REMATCH[3]}"
+        rest="${rest%"${rest##*[![:space:]]}"}"
+        # Local composite actions (`./...`) are part of the checked-out commit.
+        local path_part="${rest%%[[:space:]]*}"
+        if [[ "$rest" =~ $local_re ]] && ! [[ "$path_part" =~ $dotdot_re ]]; then
+          continue
+        fi
+        checked_refs=$((checked_refs + 1))
+        # Third-party actions and reusable workflows must be
+        # `<owner>/<repo>[/<path>]@<40-hex> # <tag>`.
+        if ! [[ "$rest" =~ $pin_re ]]; then
+          echo "verify-action-pins: ${file#"${root}/"}:${lineno}: unpinned or missing tag comment on uses: ${rest}" >&2
+          failed=1
+        fi
+        continue
+      fi
+      # Reject YAML flow-mapping `uses:` (e.g. `- { uses: ... }`), which cannot
+      # carry a trailing `# <tag>` comment cleanly and would bypass block checks.
+      local no_comment="${trimmed%%#*}"
+      if [[ "$no_comment" =~ $flow_uses_re ]]; then
+        echo "verify-action-pins: ${file#"${root}/"}:${lineno}: flow-mapping uses: is not allowed; use block syntax with a 40-hex SHA pin" >&2
+        failed=1
+      fi
+    done < "$file"
+  done < <(find "${dirs[@]}" -type f \( -name '*.yml' -o -name '*.yaml' \) -print0 | sort -z)
+
+  CHECK_FILES="$checked_files"
+  CHECK_REFS="$checked_refs"
+  return "$failed"
+}
+
+self_test() {
+  _SELF_TEST_TMP="$(mktemp -d)"
+  trap cleanup_self_test RETURN EXIT
+  local tmp="$_SELF_TEST_TMP"
+
+  mkdir -p "$tmp/good/.github/workflows" "$tmp/good/.github/actions/a"
+  cat > "$tmp/good/.github/workflows/ci.yml" <<'EOF'
+jobs:
+  baseline:
+    uses: go-steer/.github/.github/workflows/baseline.yml@0123456789abcdef0123456789abcdef01234567 # v1.0.0
+  build:
+    steps:
+      # - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/a # see ../docs for details
+EOF
+  cat > "$tmp/good/.github/actions/a/action.yml" <<'EOF'
+runs:
+  steps:
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+EOF
+  if ! check_tree "$tmp/good" 2>/dev/null; then
+    echo "verify-action-pins: self-test failed on valid fixture" >&2
+    return 1
+  fi
+
+  local case_name content
+  for case_name in \
+    bad-tag bad-short-sha bad-no-comment bad-empty-comment \
+    bad-docker bad-empty-uses bad-dotdot bad-action-dir \
+    bad-quoted-double bad-quoted-single bad-flow bad-flow-comma bad-flow-nested; do
+    mkdir -p "$tmp/$case_name/.github/workflows" "$tmp/$case_name/.github/actions/a"
+    case "$case_name" in
+      bad-tag)
+        content=$'steps:\n  - uses: actions/checkout@v7\n'
+        printf '%s' "$content" > "$tmp/$case_name/.github/workflows/ci.yml"
+        ;;
+      bad-short-sha)
+        content=$'steps:\n  - uses: actions/checkout@3d3c42e # v7.0.1\n'
+        printf '%s' "$content" > "$tmp/$case_name/.github/workflows/ci.yml"
+        ;;
+      bad-no-comment)
+        content=$'steps:\n  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n'
+        printf '%s' "$content" > "$tmp/$case_name/.github/workflows/ci.yml"
+        ;;
+      bad-empty-comment)
+        content=$'steps:\n  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #   \n'
+        printf '%s' "$content" > "$tmp/$case_name/.github/workflows/ci.yml"
+        ;;
+      bad-docker)
+        content=$'steps:\n  - uses: docker://alpine:3.20\n'
+        printf '%s' "$content" > "$tmp/$case_name/.github/workflows/ci.yml"
+        ;;
+      bad-empty-uses)
+        content=$'steps:\n  - uses:\n'
+        printf '%s' "$content" > "$tmp/$case_name/.github/workflows/ci.yml"
+        ;;
+      bad-dotdot)
+        content=$'steps:\n  - uses: ./../outside\n'
+        printf '%s' "$content" > "$tmp/$case_name/.github/workflows/ci.yml"
+        ;;
+      bad-action-dir)
+        content=$'runs:\n  steps:\n    - uses: actions/setup-go@v7\n'
+        printf '%s' "$content" > "$tmp/$case_name/.github/actions/a/action.yml"
+        ;;
+      bad-quoted-double)
+        content=$'steps:\n  - "uses": actions/checkout@v7\n'
+        printf '%s' "$content" > "$tmp/$case_name/.github/workflows/ci.yml"
+        ;;
+      bad-quoted-single)
+        content=$'steps:\n  - '\''uses'\'': actions/checkout@v7\n'
+        printf '%s' "$content" > "$tmp/$case_name/.github/workflows/ci.yml"
+        ;;
+      bad-flow)
+        content=$'steps:\n  - { uses: actions/checkout@v7 }\n'
+        printf '%s' "$content" > "$tmp/$case_name/.github/workflows/ci.yml"
+        ;;
+      bad-flow-comma)
+        content=$'steps:\n  - { name: co, uses: actions/checkout@v7 }\n'
+        printf '%s' "$content" > "$tmp/$case_name/.github/workflows/ci.yml"
+        ;;
+      bad-flow-nested)
+        content=$'jobs: { a: { uses: org/repo/.github/workflows/x.yml@main } }\n'
+        printf '%s' "$content" > "$tmp/$case_name/.github/workflows/ci.yml"
+        ;;
+    esac
+    if check_tree "$tmp/$case_name" 2>/dev/null; then
+      echo "verify-action-pins: self-test accepted $case_name" >&2
+      return 1
+    fi
+  done
+
+  echo "✓ verify-action-pins self-test"
+}
+
+case "${1:-}" in
+  "") ;;
+  --self-test)
+    self_test
+    exit 0
+    ;;
+  -h|--help)
+    sed -n '/^# Modes:/,/^$/p' "$0" | sed 's/^# \{0,1\}//'
+    exit 0
+    ;;
+  *)
+    echo "verify-action-pins: unknown argument: $1" >&2
+    exit 2
+    ;;
+esac
+
+self_test
+check_tree "."
+if [[ "$CHECK_FILES" -eq 0 ]]; then
+  echo "verify-action-pins: no workflow or action files found under .github/" >&2
+  exit 1
+fi
+echo "✓ verify-action-pins ($CHECK_REFS action ref(s) across $CHECK_FILES file(s))"

@@ -29,6 +29,7 @@ dev/
 ├── tools/                 # entry points you run locally
 │   ├── ci                 # aggregator — runs every check below
 │   ├── verify-no-agent-attribution # no assistant attribution in commits
+│   ├── verify-action-pins # third-party GitHub Actions are SHA-pinned
 │   ├── verify-go-format   # gofmt -s + goimports check (read-only)
 │   ├── fix-go-format      # gofmt -s -w + goimports -w (auto-fix)
 │   ├── vet                # go vet ./...
@@ -46,6 +47,7 @@ dev/
 └── ci/
     └── presubmits/        # thin delegators called by .github/workflows/
         ├── verify-no-agent-attribution
+        ├── verify-action-pins
         ├── verify-go-format
         ├── vet
         ├── build

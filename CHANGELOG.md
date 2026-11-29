@@ -10,6 +10,12 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ### Added
 
+- Added `.github/CODEOWNERS` for the merge and CI gate paths (no catch-all `*`
+  entry), pinned all 25 third-party GitHub Actions `uses:` references across
+  `.github/workflows/*.yml` to full 40-character commit SHAs with `# vX.Y.Z`
+  comments, and added `dev/tools/verify-action-pins` /
+  `dev/ci/presubmits/verify-action-pins` wired into `dev/tools/ci` to enforce
+  SHA-pinned actions on every PR (#141).
 - Expanded `e2e/scenarios/` with nine new Kubernetes failure and precision
   scenarios (ported from `go-steer/k8s-sre-agent` and #15), each carrying
   `shipmind.dev/scenario` labels, B1 `lookout` `expect.trajectory` bounds and

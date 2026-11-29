@@ -91,16 +91,16 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - if: env.PUSH == 'true'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: images/token-refresher
           push: ${{ env.PUSH == 'true' }}
@@ -119,7 +119,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Go versions, the ax pin and kubectl's version; the Dockerfile has
       # no defaults.
       - name: build arguments
@@ -137,15 +137,15 @@ jobs:
           tag=$GITHUB_SHA
           [[ -z "$AX_COMMIT_OVERRIDE" ]] || tag="$GITHUB_SHA-ax-${AX_COMMIT_OVERRIDE:0:12}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - if: env.PUSH == 'true'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: images/e2e-runner/Dockerfile
@@ -169,7 +169,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: pin
         env:
           AX_COMMIT_OVERRIDE: ${{ inputs.ax-commit }}
@@ -179,7 +179,7 @@ jobs:
           echo "source=$(yq '.components[] | select(.name == "ax") | .source' versions.yaml)" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - if: env.PUSH == 'true'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -193,17 +193,17 @@ jobs:
             echo "ax-server \`$IMAGE\` already published; skipped" >> "$GITHUB_STEP_SUMMARY"
           fi
       - if: steps.exists.outputs.skip != 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ steps.pin.outputs.source == 'github.com/mastersingh24/ax' && 'mastersingh24/ax' || 'invalid/source' }}
           ref: ${{ steps.pin.outputs.commit }}
           path: src
       - if: steps.exists.outputs.skip != 'true'
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: src/go.mod
       - if: steps.exists.outputs.skip != 'true'
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # Upstream ax dropped ko (google/ax#508); the fork builds with
       # Dockerfile.server, as upstream's `make images` does.
       - if: steps.exists.outputs.skip != 'true'
@@ -229,7 +229,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: pin
         env:
           SCOPE_COMMIT_OVERRIDE: ${{ inputs.substrate-scope-commit }}
@@ -238,7 +238,7 @@ jobs:
           [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "substrate-scope commit $commit: want a full SHA" >&2; exit 1; }
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - if: env.PUSH == 'true'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -252,16 +252,16 @@ jobs:
             echo "substrate-scope \`$IMAGE\` already published; skipped" >> "$GITHUB_STEP_SUMMARY"
           fi
       - if: steps.exists.outputs.skip != 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: go-steer/substrate-scope
           ref: ${{ steps.pin.outputs.commit }}
           path: src
       - if: steps.exists.outputs.skip != 'true'
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - if: steps.exists.outputs.skip != 'true'
         id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: src
           push: ${{ env.PUSH == 'true' }}
