@@ -22,10 +22,14 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/go-steer/shipmind/internal/judge"
 )
@@ -928,6 +932,11 @@ func (f *fakeArchive) Save(_ context.Context, dir string, files map[string][]byt
 // and usage (read before cleanup deletes the task), the result and what
 // ran, under <scenario>/<date>/<workload>.
 func TestRunArchives(t *testing.T) {
+	const stampedCommit = "0123456789abcdef0123456789abcdef01234567"
+	prevCommit := runnerCommit
+	runnerCommit = stampedCommit
+	t.Cleanup(func() { runnerCommit = prevCommit })
+
 	w, s, o := newWorld(t)
 	a := &fakeArchive{}
 	o.Archive = a
@@ -949,7 +958,7 @@ func TestRunArchives(t *testing.T) {
 	}
 	var meta map[string]any
 	if err := json.Unmarshal(a.files["meta.json"], &meta); err != nil || meta["scenario"] != s.Name || meta["workload"] != w.name || meta["task"] != "lookout-0123456789abcdef" ||
-		meta["agent"] != "core-agent/test" || meta["transcript_truncated"] != false {
+		meta["agent"] != "core-agent/test" || meta["runner"] != stampedCommit || meta["transcript_truncated"] != false {
 		t.Errorf("archived meta %v, %v", meta, err)
 	}
 	// Read before cleanup deleted the task (Replay fails after).
@@ -1345,5 +1354,189 @@ func TestRunSweepsManifestKinds(t *testing.T) {
 	}
 	if got := sweepKinds([]byte("kind: Service\n---\nkind: PersistentVolumeClaim\n---\nkind: Deployment\n")); got != "deployments,configmaps,persistentvolumeclaims,services" {
 		t.Errorf("sweepKinds(multi) = %q", got)
+	}
+}
+
+func TestRunnerRevision(t *testing.T) {
+	prevCommit, prevRead := runnerCommit, readBuildInfo
+	t.Cleanup(func() {
+		runnerCommit = prevCommit
+		readBuildInfo = prevRead
+	})
+
+	const (
+		ldSHA  = "0123456789abcdef0123456789abcdef01234567"
+		vcsSHA = "fedcba9876543210fedcba9876543210fedcba98"
+	)
+
+	cases := []struct {
+		name           string
+		commit         string
+		info           *debug.BuildInfo
+		ok             bool
+		want           string
+		wantReadCalled bool
+	}{
+		{
+			name:   "ldflags overrides build info",
+			commit: ldSHA,
+			info:   &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "vcs.revision", Value: vcsSHA}}},
+			ok:     true,
+			want:   ldSHA,
+		},
+		{
+			name:   "ldflags trims surrounding whitespace",
+			commit: " \t" + ldSHA + "\n ",
+			info:   &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "vcs.revision", Value: vcsSHA}}},
+			ok:     true,
+			want:   ldSHA,
+		},
+		{
+			name:           "empty ldflags falls back to build info",
+			commit:         "",
+			info:           &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "vcs.modified", Value: "false"}, {Key: "vcs.revision", Value: vcsSHA}}},
+			ok:             true,
+			want:           vcsSHA,
+			wantReadCalled: true,
+		},
+		{
+			name:           "whitespace-only ldflags falls back and trims build info",
+			commit:         "  \t\n ",
+			info:           &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "vcs.revision", Value: " " + vcsSHA + "\n"}}},
+			ok:             true,
+			want:           vcsSHA,
+			wantReadCalled: true,
+		},
+		{
+			name:           "build info without vcs.revision returns empty",
+			commit:         "",
+			info:           &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "CGO_ENABLED", Value: "0"}}},
+			ok:             true,
+			want:           "",
+			wantReadCalled: true,
+		},
+		{
+			name:           "build info with blank vcs.revision returns empty",
+			commit:         "",
+			info:           &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "vcs.revision", Value: "  \t"}}},
+			ok:             true,
+			want:           "",
+			wantReadCalled: true,
+		},
+		{
+			name:           "unavailable build info returns empty",
+			commit:         "",
+			info:           nil,
+			ok:             false,
+			want:           "",
+			wantReadCalled: true,
+		},
+		{
+			name:           "nil build info with ok true returns empty",
+			commit:         "",
+			info:           nil,
+			ok:             true,
+			want:           "",
+			wantReadCalled: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			runnerCommit = tc.commit
+			readBuildInfo = func() (*debug.BuildInfo, bool) {
+				called = true
+				return tc.info, tc.ok
+			}
+			if got := runnerRevision(); got != tc.want {
+				t.Errorf("runnerRevision() = %q, want %q", got, tc.want)
+			}
+			if called != tc.wantReadCalled {
+				t.Errorf("readBuildInfo called = %v, want %v", called, tc.wantReadCalled)
+			}
+		})
+	}
+}
+
+// images/e2e-runner/Dockerfile and .github/workflows/images.yml stay wired
+// to the real internal/scenario.runnerCommit linker symbol so archived
+// meta.json records the runner's commit in cluster runs (#92).
+func TestE2ERunnerCommitWiring(t *testing.T) {
+	wantSym := reflect.TypeFor[Result]().PkgPath() + ".runnerCommit"
+
+	dfRaw, err := os.ReadFile("../../images/e2e-runner/Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	df := string(dfRaw)
+	start := strings.Index(df, "AS shipmind")
+	if start < 0 {
+		t.Fatal("images/e2e-runner/Dockerfile lacks AS shipmind stage")
+	}
+	stage := df[start:]
+	if next := strings.Index(stage, "\nFROM "); next >= 0 {
+		stage = stage[:next]
+	}
+
+	copyIdx := strings.Index(stage, "COPY internal ./internal")
+	argIdx := strings.Index(stage, `ARG RUNNER_COMMIT=""`)
+	buildIdx := strings.Index(stage, "go build ")
+	if copyIdx < 0 || argIdx <= copyIdx || buildIdx <= argIdx {
+		t.Errorf("shipmind stage must declare optional ARG RUNNER_COMMIT=\"\" after COPY internal and before go build:\n%s", stage)
+	}
+	wantFlag := `ldflags="$ldflags -X '` + wantSym + `=${RUNNER_COMMIT}'"`
+	if !strings.Contains(stage, wantFlag) {
+		t.Errorf("shipmind stage lacks %q:\n%s", wantFlag, stage)
+	}
+	if !strings.Contains(stage[buildIdx:], `-ldflags "$ldflags"`) {
+		t.Errorf("shipmind stage go build must pass -ldflags \"$ldflags\":\n%s", stage[buildIdx:])
+	}
+	if strings.Contains(stage, `test -n "$RUNNER_COMMIT"`) {
+		t.Errorf("RUNNER_COMMIT must be optional so local builds without it succeed:\n%s", stage)
+	}
+
+	wfRaw, err := os.ReadFile("../../.github/workflows/images.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wf struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				ID   string            `yaml:"id"`
+				With map[string]string `yaml:"with"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(wfRaw, &wf); err != nil {
+		t.Fatalf("parse images.yml: %v", err)
+	}
+	job, ok := wf.Jobs["e2e-runner"]
+	if !ok {
+		t.Fatal("images.yml lacks e2e-runner job")
+	}
+	var buildWith map[string]string
+	for _, step := range job.Steps {
+		if step.ID == "build" {
+			buildWith = step.With
+			break
+		}
+	}
+	if buildWith == nil {
+		t.Fatal("images.yml e2e-runner job lacks build step")
+	}
+	if buildWith["file"] != "images/e2e-runner/Dockerfile" {
+		t.Errorf("e2e-runner build file = %q, want images/e2e-runner/Dockerfile", buildWith["file"])
+	}
+	var argLines []string
+	for line := range strings.SplitSeq(buildWith["build-args"], "\n") {
+		if s := strings.TrimSpace(line); s != "" {
+			argLines = append(argLines, s)
+		}
+	}
+	for _, want := range []string{"${{ steps.args.outputs.list }}", "RUNNER_COMMIT=${{ github.sha }}"} {
+		if !slices.Contains(argLines, want) {
+			t.Errorf("e2e-runner build-args %q lacks %q", argLines, want)
+		}
 	}
 }

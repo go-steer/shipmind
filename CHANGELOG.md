@@ -607,6 +607,12 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ### Fixed
 
+- Archived scenario `meta.json` now records the `e2e-runner` commit in `runner`
+  for in-cluster runs: `internal/scenario` prefers a build-time `-ldflags`
+  `runnerCommit` (trimming whitespace and falling back to
+  `debug.ReadBuildInfo` for local builds), `images/e2e-runner/Dockerfile`
+  accepts optional `ARG RUNNER_COMMIT`, and `.github/workflows/images.yml`
+  passes `RUNNER_COMMIT` from `github.sha` (#92).
 - `gke-chat`'s `posture-audit` specialist now explicitly instructs passing
   `all_namespaces: true` (or `namespace`) to namespace-scoped `lookout` audit
   tools (`k8s_audit_all`, etc.) and `clusters` (never `cluster`) to

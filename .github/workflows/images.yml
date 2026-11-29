@@ -151,7 +151,9 @@ jobs:
         with:
           context: .
           file: images/e2e-runner/Dockerfile
-          build-args: ${{ steps.args.outputs.list }}
+          build-args: |
+            ${{ steps.args.outputs.list }}
+            RUNNER_COMMIT=${{ github.sha }}
           push: ${{ env.PUSH == 'true' }}
           tags: ${{ env.REGISTRY }}/e2e-runner:${{ steps.args.outputs.tag }}
           labels: org.opencontainers.image.revision=${{ github.sha }}
