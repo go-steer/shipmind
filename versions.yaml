@@ -250,11 +250,11 @@ components:
 
   - name: e2e-runner
     source: github.com/go-steer/shipmind
-    version: 3c4274507a4b0260be0e0a810f519423695a0528
+    version: 6f03ae2106d40c1ddf4c5d82e4d760f6d30b7e1d
     profiles: [substrate]
     images:
       - name: e2e-runner
-        ref: ghcr.io/go-steer/shipmind/e2e-runner:3c4274507a4b0260be0e0a810f519423695a0528@sha256:763d9b4cc7616f17cb2afd0177b893e182b5b93e1dede136cb03bfd0fee1ad22
+        ref: ghcr.io/go-steer/shipmind/e2e-runner:6f03ae2106d40c1ddf4c5d82e4d760f6d30b7e1d@sha256:ca0cfa57cb198fc68842a25b1ab0c54fa27d01c033f475c7bcc589a1e815266c
     note: >-
       The end-to-end and posture audit runner (images/e2e-runner: shipmind,
       the ax CLI, static lookout and leeway, kubectl, and the scenarios) at
@@ -262,13 +262,19 @@ components:
       deploy/e2e/substrate and deploy/audits/substrate run. CI publishes a
       build from every main commit that touches its inputs; move this pin
       deliberately. Built on core-agent sessions only (mast retired, #152),
-      it records model usage (#73), archives runs (#86), checks
-      trajectories (#94), grades answers with a judge model (#99), retries
+      it records model usage (#73), archives runs (#86) with the build's
+      runner commit stamped in meta.json (#160), checks trajectories (#94),
+      grades answers with a judge model (#99), re-grades archived runs with
+      version/model trends (#163), reaches Substrate actors over per-actor
+      kubectl ate proxy actor tunnels from workstations (#162), retries
       Substrate v1.0.1 router 503 slow-resumes (#146), detects --storm=auto
       storm folds cleanly (#155), carries oom-killed (#79), worker-drain
-      (#106, #109, #112), triage-overflow (#156), and cross-cluster-lookup
-      with allow_tool_errors (#157), and resolves live project/fleet scopes
-      in shipmind audit run (#104, #127, #158).
+      (#106, #109, #112), triage-overflow (#156), cross-cluster-lookup with
+      allow_tool_errors (#157), and the 9 Kubernetes failure and precision
+      scenarios (#164), resolves live project/fleet scopes in shipmind audit
+      run (#104, #127, #158), and serves CredentialBroker kubeconfigs over
+      loopback TLS with an ephemeral CA so client-go sends tokenFile auth on
+      posture sweeps (#165).
 
   - name: switchboard
     source: github.com/go-steer/switchboard

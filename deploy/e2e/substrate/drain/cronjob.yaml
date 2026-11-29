@@ -67,7 +67,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: run
-              image: ghcr.io/go-steer/shipmind/e2e-runner:3c4274507a4b0260be0e0a810f519423695a0528@sha256:763d9b4cc7616f17cb2afd0177b893e182b5b93e1dede136cb03bfd0fee1ad22
+              image: ghcr.io/go-steer/shipmind/e2e-runner:6f03ae2106d40c1ddf4c5d82e4d760f6d30b7e1d@sha256:ca0cfa57cb198fc68842a25b1ab0c54fa27d01c033f475c7bcc589a1e815266c
               args:
                 - scenario
                 - run
