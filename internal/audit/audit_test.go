@@ -18,6 +18,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -30,12 +31,16 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/go-steer/shipmind/internal/scenario"
 )
@@ -433,6 +438,372 @@ func TestCredentialBrokerLoopback(t *testing.T) {
 	ep, err := parseClusterEndpoint([]byte(`{"endpoint":"10.0.0.1","masterAuth":{"clusterCaCertificate":"`+base64.StdEncoding.EncodeToString(caPEM)+`"}}`), http.DefaultClient)
 	if err != nil || ep.baseURL != "https://10.0.0.1" {
 		t.Errorf("parseClusterEndpoint IP+CA = %+v, %v", ep, err)
+	}
+}
+
+// TestCredentialBrokerKubeconfigClientCmdTLS verifies that broker.KubeconfigPath
+// satisfies k8s.io/client-go/tools/clientcmd's DirectClientConfig.ClientConfig()
+// TLS guard (if restclient.IsConfigTransportTLS(*clientConfig)): clientcmd drops
+// user.tokenFile whenever server uses plain http://, causing 401 unauthorized
+// against CredentialBroker. The kubeconfig must serve over verified loopback
+// HTTPS with certificate-authority-data (no insecure-skip-tls-verify), while
+// CredentialBroker.URL remains plain HTTP for CREDENTIAL_PROXY_URL (/v1/gcp/...).
+func TestCredentialBrokerKubeconfigClientCmdTLS(t *testing.T) {
+	type capturedReq struct {
+		method        string
+		path          string
+		contentLength int64
+		body          string
+		headers       http.Header
+	}
+	var (
+		mu       sync.Mutex
+		captured []capturedReq
+	)
+	k8sSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer real-google-token" {
+			http.Error(w, "bad k8s auth", http.StatusUnauthorized)
+			return
+		}
+		reqBody, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		captured = append(captured, capturedReq{
+			method:        r.Method,
+			path:          r.URL.Path,
+			contentLength: r.ContentLength,
+			body:          string(reqBody),
+			headers:       r.Header.Clone(),
+		})
+		mu.Unlock()
+		// Emit hop-by-hop headers (including a Connection-nominated header) so the
+		// test proves CredentialBroker strips them before writing to an HTTP/2 client.
+		// Use keep-alive (not close) because net/http's ReadResponse deletes the entire
+		// Connection header whenever "close" appears in it (net/http/transfer.go:767).
+		w.Header().Set("Connection", "keep-alive, X-Resp-Hop")
+		w.Header().Set("Keep-Alive", "timeout=5")
+		w.Header().Set("Proxy-Connection", "keep-alive")
+		w.Header().Set("X-Resp-Hop", "drop-me")
+		w.Header().Set("X-End-To-End", "keep-me")
+		_, _ = io.WriteString(w, `{"kind":"PodList","path":"`+r.URL.Path+`"}`)
+	}))
+	defer k8sSrv.Close()
+
+	gcpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer real-google-token" {
+			http.Error(w, "bad gcp auth", http.StatusUnauthorized)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/clusters/c1") {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"controlPlaneEndpointsConfig": map[string]any{
+					"dnsEndpointConfig": map[string]any{"endpoint": k8sSrv.URL},
+				},
+			})
+			return
+		}
+		_, _ = io.WriteString(w, `{"gcp_ok":true}`)
+	}))
+	defer gcpSrv.Close()
+
+	// Verify startup validation fails cleanly without leaving an orphaned proxy-token
+	// and rejects empty Dir.
+	if _, err := StartCredentialBroker(BrokerOptions{
+		Dir:         "",
+		GoogleToken: func(context.Context) (string, error) { return "tok", nil },
+	}); err == nil {
+		t.Fatal("StartCredentialBroker with empty Dir succeeded")
+	}
+	badDir := t.TempDir()
+	if _, err := StartCredentialBroker(BrokerOptions{
+		Dir:          badDir,
+		ClusterPaths: []string{"not-a-gke-path"},
+		GoogleToken:  func(context.Context) (string, error) { return "tok", nil },
+	}); err == nil {
+		t.Fatal("StartCredentialBroker with invalid ClusterPaths succeeded")
+	}
+	if _, err := os.Stat(filepath.Join(badDir, "proxy-token")); !os.IsNotExist(err) {
+		t.Fatalf("failed StartCredentialBroker left orphaned proxy-token: stat err = %v", err)
+	}
+
+	// Pass a relative opts.Dir to confirm broker resolves absolute paths for kubeconfig tokenFile.
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relDir, err := filepath.Rel(cwd, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := StartCredentialBroker(BrokerOptions{
+		Dir:          relDir,
+		ClusterPaths: []string{"projects/p1/locations/us-central1/clusters/c1"},
+		GoogleToken:  func(context.Context) (string, error) { return "real-google-token", nil },
+		GCPBaseURL:   gcpSrv.URL,
+	})
+	if err != nil {
+		t.Fatalf("StartCredentialBroker: %v", err)
+	}
+	defer func() { _ = b.Close() }()
+	if !filepath.IsAbs(b.TokenFile) || !filepath.IsAbs(b.KubeconfigPath) {
+		t.Fatalf("expected absolute paths from relative Dir, got TokenFile=%q KubeconfigPath=%q", b.TokenFile, b.KubeconfigPath)
+	}
+
+	rawKC, err := os.ReadFile(b.KubeconfigPath)
+	if err != nil {
+		t.Fatalf("read kubeconfig: %v", err)
+	}
+	var kc struct {
+		CurrentContext string `yaml:"current-context"`
+		Clusters       []struct {
+			Name    string `yaml:"name"`
+			Cluster struct {
+				Server                   string `yaml:"server"`
+				CertificateAuthorityData string `yaml:"certificate-authority-data"`
+				InsecureSkipTLSVerify    bool   `yaml:"insecure-skip-tls-verify"`
+			} `yaml:"cluster"`
+		} `yaml:"clusters"`
+		Users []struct {
+			Name string `yaml:"name"`
+			User struct {
+				Token     string `yaml:"token"`
+				TokenFile string `yaml:"tokenFile"`
+			} `yaml:"user"`
+		} `yaml:"users"`
+		Contexts []struct {
+			Name    string `yaml:"name"`
+			Context struct {
+				Cluster string `yaml:"cluster"`
+				User    string `yaml:"user"`
+			} `yaml:"context"`
+		} `yaml:"contexts"`
+	}
+	if err := yaml.Unmarshal(rawKC, &kc); err != nil {
+		t.Fatalf("unmarshal kubeconfig YAML: %v", err)
+	}
+	wantCtx := ContextName("projects/p1/locations/us-central1/clusters/c1")
+	if kc.CurrentContext != wantCtx {
+		t.Fatalf("current-context = %q, want %q", kc.CurrentContext, wantCtx)
+	}
+	if len(kc.Clusters) != 1 || len(kc.Users) != 1 || len(kc.Contexts) != 1 {
+		t.Fatalf("unexpected kubeconfig shape: clusters=%d users=%d contexts=%d", len(kc.Clusters), len(kc.Users), len(kc.Contexts))
+	}
+	cl := kc.Clusters[0].Cluster
+	usr := kc.Users[0].User
+	if cl.InsecureSkipTLSVerify {
+		t.Fatal("kubeconfig must not set insecure-skip-tls-verify")
+	}
+
+	serverURL, err := url.Parse(cl.Server)
+	if err != nil {
+		t.Fatalf("parse server URL %q: %v", cl.Server, err)
+	}
+
+	// Mirror k8s.io/client-go/tools/clientcmd DirectClientConfig.ClientConfig():
+	// user auth (tokenFile) and server CA are ONLY loaded when the transport is TLS.
+	// ForceAttemptHTTP2 matches client-go's apimachinery/pkg/util/net transport defaults.
+	var (
+		bearerToken string
+		client      = &http.Client{Timeout: 5 * time.Second}
+		h1TLSClient *http.Client
+	)
+	if strings.EqualFold(serverURL.Scheme, "https") {
+		if cl.CertificateAuthorityData == "" {
+			t.Fatal("https kubeconfig missing certificate-authority-data")
+		}
+		caPEM, err := base64.StdEncoding.DecodeString(cl.CertificateAuthorityData)
+		if err != nil {
+			t.Fatalf("decode certificate-authority-data: %v", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(caPEM) {
+			t.Fatal("certificate-authority-data contained no valid PEM certificates")
+		}
+		client.Transport = &http.Transport{
+			TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool},
+			ForceAttemptHTTP2: true,
+		}
+		h1TLSClient = &http.Client{
+			Timeout: 5 * time.Second,
+			Transport: &http.Transport{
+				TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool},
+				DisableKeepAlives: true,
+			},
+		}
+		if usr.TokenFile != "" {
+			if !filepath.IsAbs(usr.TokenFile) {
+				t.Fatalf("kubeconfig tokenFile %q must be absolute", usr.TokenFile)
+			}
+			tb, err := os.ReadFile(usr.TokenFile)
+			if err != nil {
+				t.Fatalf("read tokenFile %q: %v", usr.TokenFile, err)
+			}
+			bearerToken = strings.TrimSpace(string(tb))
+		}
+	}
+
+	// 1a. Authenticated HTTP/2 GET using the clientcmd-resolved config must return 200,
+	// preserve ContentLength == 0 upstream, and strip response hop-by-hop headers.
+	req, err := http.NewRequest(http.MethodGet, cl.Server+"/api/v1/pods", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bearerToken != "" {
+		req.Header.Set("Authorization", "Bearer "+bearerToken)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("GET %s/api/v1/pods: %v", cl.Server, err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"PodList"`) {
+		t.Fatalf("clientcmd kubeconfig request to %s returned status %d (%q), want 200 PodList", cl.Server, resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	if resp.ProtoMajor != 2 {
+		t.Errorf("TLS GET negotiated HTTP/%d, want HTTP/2", resp.ProtoMajor)
+	}
+	if resp.Header.Get("X-End-To-End") != "keep-me" {
+		t.Errorf("X-End-To-End = %q, want keep-me", resp.Header.Get("X-End-To-End"))
+	}
+	for _, stripped := range []string{"Connection", "Keep-Alive", "Proxy-Connection", "X-Resp-Hop"} {
+		if got := resp.Header.Get(stripped); got != "" {
+			t.Errorf("response leaked hop-by-hop header %s=%q", stripped, got)
+		}
+	}
+
+	// 1b. Authenticated HTTP/2 POST preserves Content-Length and request body upstream.
+	const postPayload = `{"kind":"SelfSubjectAccessReview"}`
+	postReq, err := http.NewRequest(http.MethodPost, cl.Server+"/apis/authorization.k8s.io/v1/selfsubjectaccessreviews", strings.NewReader(postPayload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	postReq.Header.Set("Authorization", "Bearer "+bearerToken)
+	postReq.Header.Set("Content-Type", "application/json")
+	postResp, err := client.Do(postReq)
+	if err != nil {
+		t.Fatalf("POST via HTTP/2: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, postResp.Body)
+	_ = postResp.Body.Close()
+	if postResp.StatusCode != http.StatusOK || postResp.ProtoMajor != 2 {
+		t.Fatalf("POST status=%d proto=HTTP/%d, want 200 HTTP/2", postResp.StatusCode, postResp.ProtoMajor)
+	}
+
+	// 1c. Request hop-by-hop headers (including Connection-nominated headers) sent by an
+	// HTTP/1.1 client are stripped before forwarding upstream.
+	hopReq, err := http.NewRequest(http.MethodGet, cl.Server+"/api/v1/nodes", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hopReq.Header.Set("Authorization", "Bearer "+bearerToken)
+	hopReq.Header.Set("Connection", "keep-alive, X-Req-Hop")
+	hopReq.Header.Set("Keep-Alive", "timeout=5")
+	hopReq.Header.Set("Proxy-Connection", "keep-alive")
+	hopReq.Header.Set("X-Req-Hop", "drop-req")
+	hopReq.Header.Set("X-Keep-Req", "forwarded")
+	hopResp, err := h1TLSClient.Do(hopReq)
+	if err != nil {
+		t.Fatalf("HTTP/1.1 hop-by-hop request: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, hopResp.Body)
+	_ = hopResp.Body.Close()
+	if hopResp.StatusCode != http.StatusOK {
+		t.Fatalf("hop-by-hop request status = %d, want 200", hopResp.StatusCode)
+	}
+
+	mu.Lock()
+	if len(captured) != 3 {
+		t.Fatalf("captured %d upstream requests, want 3", len(captured))
+	}
+	if captured[0].method != http.MethodGet || captured[0].contentLength != 0 {
+		t.Errorf("upstream GET ContentLength = %d, want 0 (avoid HTTP/2 unknown-length body)", captured[0].contentLength)
+	}
+	if captured[1].method != http.MethodPost || captured[1].contentLength != int64(len(postPayload)) || captured[1].body != postPayload {
+		t.Errorf("upstream POST = (len=%d, body=%q), want (len=%d, body=%q)", captured[1].contentLength, captured[1].body, len(postPayload), postPayload)
+	}
+	if captured[2].headers.Get("X-Keep-Req") != "forwarded" {
+		t.Errorf("upstream X-Keep-Req = %q, want forwarded", captured[2].headers.Get("X-Keep-Req"))
+	}
+	for _, stripped := range []string{"Keep-Alive", "Proxy-Connection", "X-Req-Hop"} {
+		if got := captured[2].headers.Get(stripped); got != "" {
+			t.Errorf("upstream leaked request hop-by-hop header %s=%q", stripped, got)
+		}
+	}
+	mu.Unlock()
+
+	// 2. Verify TLS listener enforces server identity (system roots reject ephemeral CA),
+	// bearer auth (missing/bad token -> 401), and cluster allowlist (out-of-scope -> 403).
+	untrustedClient := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	if _, err := untrustedClient.Get(cl.Server + "/api/v1/pods"); err == nil {
+		t.Fatal("TLS listener accepted by default system roots without embedded CA")
+	}
+	for name, authHdr := range map[string]string{"missing token": "", "wrong token": "Bearer wrong-token"} {
+		r2, _ := http.NewRequest(http.MethodGet, cl.Server+"/api/v1/pods", nil)
+		if authHdr != "" {
+			r2.Header.Set("Authorization", authHdr)
+		}
+		res2, err := client.Do(r2)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		_, _ = io.Copy(io.Discard, res2.Body)
+		_ = res2.Body.Close()
+		if res2.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s status = %d, want 401", name, res2.StatusCode)
+		}
+	}
+	tlsBase := serverURL.Scheme + "://" + serverURL.Host
+	if b.TLSURL != tlsBase {
+		t.Errorf("b.TLSURL = %q, want %q", b.TLSURL, tlsBase)
+	}
+	r3, _ := http.NewRequest(http.MethodGet, tlsBase+"/v1/k8s/p1/us-central1/other/api/v1/pods", nil)
+	r3.Header.Set("Authorization", "Bearer "+bearerToken)
+	res3, err := client.Do(r3)
+	if err != nil {
+		t.Fatalf("out-of-scope TLS request: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, res3.Body)
+	_ = res3.Body.Close()
+	if res3.StatusCode != http.StatusForbidden {
+		t.Errorf("out-of-scope TLS status = %d, want 403", res3.StatusCode)
+	}
+
+	// 3. Plain-HTTP CREDENTIAL_PROXY_URL (b.URL) continues serving /v1/gcp/... without custom CA trust.
+	if !strings.HasPrefix(b.URL, "http://127.0.0.1:") {
+		t.Fatalf("b.URL = %q, want plain http://127.0.0.1:<port> for CREDENTIAL_PROXY_URL", b.URL)
+	}
+	plainClient := &http.Client{Timeout: 5 * time.Second}
+	r4, _ := http.NewRequest(http.MethodGet, b.URL+"/v1/gcp/container.googleapis.com/v1/projects/p1/locations/-", nil)
+	r4.Header.Set("Authorization", "Bearer "+bearerToken)
+	res4, err := plainClient.Do(r4)
+	if err != nil {
+		t.Fatalf("plain-HTTP GCP proxy request: %v", err)
+	}
+	gcpBody, _ := io.ReadAll(res4.Body)
+	_ = res4.Body.Close()
+	if res4.StatusCode != http.StatusOK || !strings.Contains(string(gcpBody), "gcp_ok") {
+		t.Errorf("plain-HTTP GCP proxy = %d %q, want 200 gcp_ok", res4.StatusCode, string(gcpBody))
+	}
+
+	// 4. Close() cleanly shuts down BOTH HTTP and TLS listeners (and is idempotent).
+	// Close pooled idle client connections first so Go's http.Transport cannot
+	// hold a speculative never-used StateNew connection across Shutdown.
+	client.CloseIdleConnections()
+	plainClient.CloseIdleConnections()
+	if err := b.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+	if err := (*CredentialBroker)(nil).Close(); err != nil {
+		t.Fatalf("nil Close: %v", err)
+	}
+	if _, err := plainClient.Get(b.URL + "/v1/gcp/container.googleapis.com/v1/x"); err == nil {
+		t.Error("HTTP listener still accepted connections after Close")
+	}
+	if _, err := client.Get(cl.Server + "/api/v1/pods"); err == nil {
+		t.Error("TLS listener still accepted connections after Close")
 	}
 }
 

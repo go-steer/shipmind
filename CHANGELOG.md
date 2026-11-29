@@ -622,6 +622,17 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ### Fixed
 
+- Fixed scheduled `posture-audit` `401 unauthorized` failures in
+  `internal/audit.CredentialBroker` (#127): `k8s.io/client-go/tools/clientcmd`
+  (`DirectClientConfig.ClientConfig`) drops `user.tokenFile` whenever a
+  kubeconfig cluster `server` uses plain `http://`, causing both `lookout audit`
+  and `leeway report` to hit the loopback broker without an `Authorization`
+  header. `CredentialBroker` now binds a second loopback HTTPS listener on
+  `127.0.0.1:0` with a per-run ephemeral self-signed ECDSA P-256 certificate
+  embedded via `certificate-authority-data` in `KubeconfigPath` (no
+  `insecure-skip-tls-verify`), while keeping `URL` on plain loopback HTTP for
+  `CREDENTIAL_PROXY_URL` (`/v1/gcp/...` and kubeconfig-free proxy calls) and
+  shutting down both listeners cleanly in `Close()`.
 - Archived scenario `meta.json` now records the `e2e-runner` commit in `runner`
   for in-cluster runs: `internal/scenario` prefers a build-time `-ldflags`
   `runnerCommit` (trimming whitespace and falling back to
