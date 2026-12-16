@@ -8,6 +8,13 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ## [Unreleased]
 
+### Security
+
+- Bumped Go to 1.26.12 and `golang.org/x/net` to v0.64.0 (with the `x/crypto`,
+  `x/sync`, `x/sys` and `x/text` it requires) for GO-2026-7051 and
+  GO-2026-7052 in `net/http` and x/net's HTTP/2, which govulncheck found
+  reachable on `main` (#169). The agent image's own `GO_VERSION` is unchanged.
+
 ### Added
 
 - Added `.github/CODEOWNERS` for the merge and CI gate paths (no catch-all `*`
