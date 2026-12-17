@@ -53,10 +53,18 @@
 #
 #   docker build -f images/agent/Dockerfile $(images/agent/build-args.sh) .
 
-ARG GO_VERSION=1.26.11
-ARG AX_GO_VERSION=1.27.1
+# Go toolchains. Each build stage runs with GOTOOLCHAIN=auto, so it uses
+# the Go its component's go.mod asks for (go and toolchain lines), fetched
+# from the Go module proxy and checked against the checksum database, when
+# that is newer than the image's. These images only set the floor: the
+# latest patch of each Go minor in use, so a component that asks for an
+# older patch still builds with this one. A pin bump to a component that
+# needs a newer Go no longer means editing this file.
+ARG GO_VERSION=1.26.12
+ARG AX_GO_VERSION=1.27.5
 
-FROM --platform=$BUILDPLATFORM golang:${AX_GO_VERSION}-alpine@sha256:8a5910f31396cd4d89662f56c68b3ae31d374308270a1c3bd96672ee5ed43414 AS ax-runner
+FROM --platform=$BUILDPLATFORM golang:${AX_GO_VERSION}-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS ax-runner
+ENV GOTOOLCHAIN=auto
 ARG AX_RUNNER_REPO
 ARG AX_RUNNER_COMMIT
 ARG TARGETOS
@@ -72,7 +80,8 @@ RUN git init -q . \
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags "-s -w" -o /out/ax-task-runner ./cmd/ax-task-runner
 
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine@sha256:ae52b5bc6ed045a9ed26ab03dc19327a802a9cc9aa8b27ed57f5c6b60579b0bb AS core-agent
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine@sha256:d34389256c71ba781b9caf896befc399bc5327885fe91de8d3edf449a6c04b2c AS core-agent
+ENV GOTOOLCHAIN=auto
 ARG CORE_AGENT_REPO
 ARG CORE_AGENT_COMMIT
 ARG TARGETOS
@@ -92,7 +101,8 @@ RUN ldflags="-s -w -X github.com/go-steer/core-agent/v3/internal/version.Version
     go build -tags no_tui -trimpath -ldflags "$ldflags" -o /out/core-agent ./cmd/core-agent \
  && CGO_ENABLED=0 go build -tags no_tui -trimpath -ldflags "$ldflags" -o /usr/local/bin/core-agent ./cmd/core-agent
 
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine@sha256:ae52b5bc6ed045a9ed26ab03dc19327a802a9cc9aa8b27ed57f5c6b60579b0bb AS lookout
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine@sha256:d34389256c71ba781b9caf896befc399bc5327885fe91de8d3edf449a6c04b2c AS lookout
+ENV GOTOOLCHAIN=auto
 ARG LOOKOUT_REPO
 ARG LOOKOUT_VERSION
 ARG LOOKOUT_COMMIT
@@ -117,7 +127,8 @@ RUN sha="$(git rev-parse HEAD)" \
  && CGO_ENABLED=0 go build -tags allproviders -trimpath -ldflags "$ldflags" -o /usr/local/bin/lookout ./cmd/lookout \
  && /usr/local/bin/lookout version | grep -qF "$LOOKOUT_VERSION"
 
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine@sha256:ae52b5bc6ed045a9ed26ab03dc19327a802a9cc9aa8b27ed57f5c6b60579b0bb AS leeway
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine@sha256:d34389256c71ba781b9caf896befc399bc5327885fe91de8d3edf449a6c04b2c AS leeway
+ENV GOTOOLCHAIN=auto
 ARG LEEWAY_REPO
 ARG LEEWAY_VERSION
 ARG LEEWAY_COMMIT

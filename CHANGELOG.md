@@ -347,6 +347,14 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ### Changed
 
+- The agent image's build stages run with `GOTOOLCHAIN=auto`, so each builds
+  with the Go its component's `go.mod` asks for (fetched from the Go module
+  proxy and checked against the checksum database) when that is newer than
+  the base image's. A pin bump to a component that needs a newer Go no longer
+  breaks the image build or needs a `GO_VERSION` edit here. The base images
+  move to Go 1.26.12 and 1.27.5 (`GO_VERSION`, `AX_GO_VERSION`), the latest
+  patches, as the floor.
+
 - Pinned `e2e-runner` (`6f03ae2@sha256:ca0cfa57`: loopback TLS
   `CredentialBroker` kubeconfig for `shipmind audit run` posture sweeps,
   build-time `meta.json` runner commit stamping, `shipmind scenario regrade`
