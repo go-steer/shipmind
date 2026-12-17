@@ -13,7 +13,7 @@ release is a tested set of component versions (see "Cutting a release" in
 - Bumped Go to 1.26.12 and `golang.org/x/net` to v0.64.0 (with the `x/crypto`,
   `x/sync`, `x/sys` and `x/text` it requires) for GO-2026-7051 and
   GO-2026-7052 in `net/http` and x/net's HTTP/2, which govulncheck found
-  reachable on `main` (#169). The agent image's own `GO_VERSION` is unchanged.
+  reachable on `main` (#169).
 
 ### Added
 
@@ -347,13 +347,14 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ### Changed
 
-- The agent image's build stages run with `GOTOOLCHAIN=auto`, so each builds
-  with the Go its component's `go.mod` asks for (fetched from the Go module
-  proxy and checked against the checksum database) when that is newer than
-  the base image's. A pin bump to a component that needs a newer Go no longer
-  breaks the image build or needs a `GO_VERSION` edit here. The base images
-  move to Go 1.26.12 and 1.27.5 (`GO_VERSION`, `AX_GO_VERSION`), the latest
-  patches, as the floor.
+- The agent and e2e-runner images' Go build stages run with
+  `GOTOOLCHAIN=auto`, so each builds with the Go its component's `go.mod`
+  asks for (fetched from the Go module proxy and checked against the checksum
+  database) when that is newer than the base image's. A pin bump to a
+  component that needs a newer Go no longer breaks an image build or needs a
+  `GO_VERSION` edit here. The agent image's base images move to Go 1.26.12
+  and 1.27.5 (`GO_VERSION`, `AX_GO_VERSION`), the latest patches, as the
+  floor.
 
 - Pinned `e2e-runner` (`6f03ae2@sha256:ca0cfa57`: loopback TLS
   `CredentialBroker` kubeconfig for `shipmind audit run` posture sweeps,

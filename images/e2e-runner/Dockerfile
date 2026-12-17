@@ -20,12 +20,16 @@
 # arguments come from images/e2e-runner/build-args.sh; none has a default, so
 # a missing one fails the build. RUNNER_COMMIT is optional (passed by
 # images.yml from github.sha) and stamps the shipmind commit recorded in
-# archived meta.json (#92).
+# archived meta.json (#92). The Go stages run with GOTOOLCHAIN=auto: each
+# builds with the Go its go.mod asks for when that is newer than the image's
+# (lookout and leeway reuse shipmind's GO_VERSION), fetched from the Go module
+# proxy and checked against the checksum database.
 
 ARG GO_VERSION
 ARG AX_GO_VERSION
 
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS shipmind
+ENV GOTOOLCHAIN=auto
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -39,6 +43,7 @@ RUN ldflags="-s -w" \
  && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "$ldflags" -o /out/shipmind ./cmd/shipmind
 
 FROM --platform=$BUILDPLATFORM golang:${AX_GO_VERSION}-alpine AS ax
+ENV GOTOOLCHAIN=auto
 ARG AX_REPO
 ARG AX_COMMIT
 ARG TARGETOS
@@ -50,6 +55,7 @@ RUN apk add --no-cache git \
  && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w" -o /out/ax ./cmd/ax
 
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS lookout
+ENV GOTOOLCHAIN=auto
 ARG LOOKOUT_REPO
 ARG LOOKOUT_VERSION
 ARG LOOKOUT_COMMIT
@@ -73,6 +79,7 @@ RUN sha="$(git rev-parse HEAD)" \
     go build -tags allproviders -trimpath -ldflags "$ldflags" -o /out/lookout ./cmd/lookout
 
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS leeway
+ENV GOTOOLCHAIN=auto
 ARG LEEWAY_REPO
 ARG LEEWAY_VERSION
 ARG LEEWAY_COMMIT
