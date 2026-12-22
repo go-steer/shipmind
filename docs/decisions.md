@@ -31,6 +31,13 @@ k8s-lookout skills (#131, #144)").
    resized with a ~23 KiB ConfigMap routing table and ~7 KiB of distinct
    boot log templates so `spec..radius` fit under 32768 bytes while
    `section=logs` still reliably overflows into `overflow section=logs`.
+   **Operational cutover rule** (matching 2026-11-28 watchboard cutover):
+   because `images/agent` is built and published by CI from `main` after
+   this PR merges, environment overlays (`go-steer/shipmind-deploy`) must
+   move `agent.incidentImage` and `agent.chatImage` to an `images/agent`
+   digest built at or after this commit (carrying `core-agent` `v3.3.1` and
+   `attach.max_inject_bytes: 131072`) in the same overlay rollout that
+   bumps the `shipmind` commit pin to pick up `--inject-max-bytes=65536`.
 2. **`k8s_explain_fields` auto-added glossary tool (9 / 10 lookout tools).**
    `k8s-lookout` `v0.49.0` (#878) automatically exposes
    `k8s_explain_fields` whenever any selected tool carries Output glossary

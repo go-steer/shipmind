@@ -144,8 +144,8 @@ components:
       flat core-agent recipes (gke-triage-f, gke-chat, and gke-watchboard;
       #131, #133, #144, #154, #156) and pinned k8s-lookout skills on
       distroless/static-debian12:nonroot (#127). Drops the hosted GKE MCP
-      server in favor of local stdio lookout mcp (8-tool trimmed triage
-      surface on gke-triage-f and gke-watchboard; 9-tool audit+triage
+      server in favor of local stdio lookout mcp (9-tool trimmed triage
+      surface on gke-triage-f and gke-watchboard; 10-tool audit+triage
       surface plus leeway mcp on gke-chat) and honors live cluster scope
       discovery via LOOKOUT_CLUSTERS_FROM / LEEWAY_CLUSTERS_FROM (#104,
       #158). An environment's agent.chatImage runs switchboard's threads
