@@ -23,12 +23,13 @@
 #                   elicitation in headless mode (#144)
 #   lookout         built (-tags allproviders) from k8s-lookout at its pin
 #                   in versions.yaml; gke-triage-f and gke-watchboard
-#                   (8-tool trimmed triage surface) run lookout mcp
-#                   --clusters-from=auto as a stdio MCP server, while
-#                   gke-chat (9-tool audit + triage surface) omits
-#                   --clusters-from so LOOKOUT_CLUSTERS_FROM controls live
-#                   multi-project/fleet discovery (falling back to auto
-#                   under injected Google auth; #104, #127, #131, #133, #144)
+#                   (9-tool trimmed triage surface including auto-added
+#                   k8s_explain_fields) run lookout mcp --clusters-from=auto
+#                   as a stdio MCP server, while gke-chat (10-tool audit +
+#                   triage surface) omits --clusters-from so
+#                   LOOKOUT_CLUSTERS_FROM controls live multi-project/fleet
+#                   discovery (falling back to auto under injected Google
+#                   auth; #104, #127, #131, #133, #144)
 #   leeway          built from leeway at its pin in versions.yaml; gke-chat
 #                   runs leeway mcp --timeout=20s --parallelism=32 as a
 #                   stdio MCP server (#127, #144)
@@ -166,20 +167,20 @@ COPY agents/sre-triage /in
 # them), and verify exact lookout/leeway tool surfaces offline before booting.
 RUN set -e; \
     lookout $(jq -r '.servers.lookout.args | join(" ")' /in/gke-triage-f/.agents/mcp.json) --list-tools > /tmp/lookout-triage-tools; \
-    for t in k8s_list_clusters k8s_triage_workload k8s_resource_spec k8s_triage_logs k8s_event_timeline k8s_list_resources k8s_state_edges k8s_triage_delta; do \
+    for t in k8s_list_clusters k8s_triage_workload k8s_resource_spec k8s_triage_logs k8s_event_timeline k8s_list_resources k8s_state_edges k8s_triage_delta k8s_explain_fields; do \
       grep -q "^${t} " /tmp/lookout-triage-tools; \
     done; \
-    grep -q '^8 tools ' /tmp/lookout-triage-tools; \
+    grep -q '^9 tools ' /tmp/lookout-triage-tools; \
     if grep -q '^k8s_scan ' /tmp/lookout-triage-tools; then echo "gke-triage-f must not expose k8s_scan"; exit 1; fi; \
     if grep -q '^k8s_audit_all ' /tmp/lookout-triage-tools; then echo "gke-triage-f must not expose k8s_audit_all"; exit 1; fi; \
     CORE_AGENT_GOOGLE_AUTH=injected lookout $(jq -r '.servers.lookout.args | join(" ")' /in/gke-chat/.agents/mcp.json) --list-tools > /tmp/lookout-chat-tools; \
-    for t in k8s_list_clusters k8s_audit_all k8s_triage_workload k8s_resource_spec k8s_triage_logs k8s_event_timeline k8s_list_resources k8s_state_edges k8s_triage_delta; do \
+    for t in k8s_list_clusters k8s_audit_all k8s_triage_workload k8s_resource_spec k8s_triage_logs k8s_event_timeline k8s_list_resources k8s_state_edges k8s_triage_delta k8s_explain_fields; do \
       grep -q "^${t} " /tmp/lookout-chat-tools; \
     done; \
-    grep -q '^9 tools ' /tmp/lookout-chat-tools; \
+    grep -q '^10 tools ' /tmp/lookout-chat-tools; \
     if grep -q '^k8s_scan ' /tmp/lookout-chat-tools; then echo "gke-chat must not expose k8s_scan"; exit 1; fi; \
-    LOOKOUT_CLUSTERS_FROM="proj-a,proj-b/us-central1,fleet:host-proj" lookout $(jq -r '.servers.lookout.args | join(" ")' /in/gke-chat/.agents/mcp.json) --list-tools | grep -q '^9 tools '; \
-    printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | LEEWAY_CLUSTERS_FROM="proj-a,proj-b/us-central1" leeway $(jq -r '.servers.leeway.args | join(" ")' /in/gke-chat/.agents/mcp.json) | grep -q '"name":"report"'; \
+    LOOKOUT_CLUSTERS_FROM="proj-a,proj-b/us-central1,fleet:host-proj" lookout $(jq -r '.servers.lookout.args | join(" ")' /in/gke-chat/.agents/mcp.json) --list-tools | grep -q '^10 tools '; \
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | LEEWAY_CLUSTERS_FROM="proj-a,proj-b/us-central1,fleet:host-proj" leeway $(jq -r '.servers.leeway.args | join(" ")' /in/gke-chat/.agents/mcp.json) | grep -q '"name":"report"'; \
     mkdir -p /out/gke-triage-f/.agents/plans /out/gke-triage-f/.agents/skills; \
     cp -a /in/gke-triage-f/.agents/. /out/gke-triage-f/.agents/; \
     cp -a /lookout-skills/k8s-triage /lookout-skills/playbooks /out/gke-triage-f/.agents/skills/; \
@@ -205,15 +206,15 @@ RUN set -e; \
     test ! -d /out/gke-chat/.agents/subagents; \
     test ! -d /out/gke-chat/.agents/roots
 # Dedicated native gke-watchboard recipe (#133): lookout-only stdio MCP
-# (8 tools including k8s_list_clusters) plus pinned k8s-triage skill and
-# shared playbooks (under k8s-triage/references/playbooks for ADK's
-# load_skill_resource) from the lookout build stage.
+# (9 tools including k8s_list_clusters and k8s_explain_fields) plus pinned
+# k8s-triage skill and shared playbooks (under k8s-triage/references/playbooks
+# for ADK's load_skill_resource) from the lookout build stage.
 RUN set -e; \
     lookout $(jq -r '.servers.lookout.args | join(" ")' /in/gke-watchboard/.agents/mcp.json) --list-tools > /tmp/watchboard-lookout-tools; \
-    for t in k8s_list_clusters k8s_triage_workload k8s_resource_spec k8s_triage_logs k8s_event_timeline k8s_list_resources k8s_state_edges k8s_triage_delta; do \
+    for t in k8s_list_clusters k8s_triage_workload k8s_resource_spec k8s_triage_logs k8s_event_timeline k8s_list_resources k8s_state_edges k8s_triage_delta k8s_explain_fields; do \
       grep -q "^${t} " /tmp/watchboard-lookout-tools; \
     done; \
-    grep -q '^8 tools ' /tmp/watchboard-lookout-tools; \
+    grep -q '^9 tools ' /tmp/watchboard-lookout-tools; \
     if grep -q '^k8s_scan ' /tmp/watchboard-lookout-tools; then echo "gke-watchboard must not expose k8s_scan"; exit 1; fi; \
     if grep -q '^k8s_audit_all ' /tmp/watchboard-lookout-tools; then echo "gke-watchboard must not expose k8s_audit_all"; exit 1; fi; \
     mkdir -p /out/gke-watchboard/.agents/plans /out/gke-watchboard/.agents/skills; \
@@ -258,12 +259,12 @@ RUN set -e; mkdir -p /tmp/content; \
           echo "recipe $label: GET /sessions/$sid/mcp failed:"; cat "/tmp/smoke-$label.log"; exit 1; \
         fi; \
         if [ "$recipe" = "gke-triage-f" ]; then \
-          if ! jq -e '(.servers | map(.name) | sort) == ["lookout"] and (.servers[] | select(.name=="lookout") | (.tools | map(.name) | sort)) == ["lookout_k8s_event_timeline","lookout_k8s_list_clusters","lookout_k8s_list_resources","lookout_k8s_resource_spec","lookout_k8s_state_edges","lookout_k8s_triage_delta","lookout_k8s_triage_logs","lookout_k8s_triage_workload"]' "/tmp/smoke-$label-mcp.json" >/dev/null; then \
+          if ! jq -e '(.servers | map(.name) | sort) == ["lookout"] and (.servers[] | select(.name=="lookout") | (.tools | map(.name) | sort)) == ["lookout_k8s_event_timeline","lookout_k8s_explain_fields","lookout_k8s_list_clusters","lookout_k8s_list_resources","lookout_k8s_resource_spec","lookout_k8s_state_edges","lookout_k8s_triage_delta","lookout_k8s_triage_logs","lookout_k8s_triage_workload"]' "/tmp/smoke-$label-mcp.json" >/dev/null; then \
             kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; \
             echo "recipe $label: unexpected main-agent triage MCP tools:"; cat "/tmp/smoke-$label-mcp.json"; cat "/tmp/smoke-$label.log"; exit 1; \
           fi; \
         else \
-          if ! jq -e '(.servers | map(.name) | sort) == ["leeway","lookout"] and (.servers[] | select(.name=="lookout") | (.tools | map(.name) | sort)) == ["lookout_k8s_audit_all","lookout_k8s_event_timeline","lookout_k8s_list_clusters","lookout_k8s_list_resources","lookout_k8s_resource_spec","lookout_k8s_state_edges","lookout_k8s_triage_delta","lookout_k8s_triage_logs","lookout_k8s_triage_workload"] and (.servers[] | select(.name=="leeway") | (.tools | map(.name))) == ["leeway_report"]' "/tmp/smoke-$label-mcp.json" >/dev/null; then \
+          if ! jq -e '(.servers | map(.name) | sort) == ["leeway","lookout"] and (.servers[] | select(.name=="lookout") | (.tools | map(.name) | sort)) == ["lookout_k8s_audit_all","lookout_k8s_event_timeline","lookout_k8s_explain_fields","lookout_k8s_list_clusters","lookout_k8s_list_resources","lookout_k8s_resource_spec","lookout_k8s_state_edges","lookout_k8s_triage_delta","lookout_k8s_triage_logs","lookout_k8s_triage_workload"] and (.servers[] | select(.name=="leeway") | (.tools | map(.name))) == ["leeway_report"]' "/tmp/smoke-$label-mcp.json" >/dev/null; then \
             kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; \
             echo "recipe $label: unexpected main-agent chat MCP tools:"; cat "/tmp/smoke-$label-mcp.json"; cat "/tmp/smoke-$label.log"; exit 1; \
           fi; \
@@ -286,11 +287,11 @@ RUN set -e; mkdir -p /tmp/content; \
     for b in gke-triage-f gke-chat; do \
       boot "$b" "/out/$b/.agents/config.json" "" "$TASK_FLAGS" "$b" "" ""; \
       jq '.permissions.allow += ["spawn_agent:propose-change","edit_file:/tmp/repos/*","write_file:/tmp/repos/*","vcs_commit:*","alert:slack"] | . + {"vcs":{"workspace_dir":"/tmp/repos","forges":[{"name":"github","provider":"github","token_env":"CORE_AGENT_GITHUB_TOKEN"}],"repositories":[{"forge":"github","repository":"example/repo","role":"gitops","base_branch":"main"}]},"subagents":[{"name":"propose-change","description":"Opens GitOps PRs","instructions":"@include builtin:propose-change\n","mode":"chat","capability":"change_executor","tools":["read_file","edit_file","write_file","grep","vcs_capabilities","vcs_clone","vcs_status","vcs_diff","vcs_log","vcs_commit","vcs_publish","vcs_propose","vcs_proposal_view","vcs_proposal_list"],"mcp":[],"skills":[],"budgets":{"max_turns":15,"max_wallclock_seconds":180}}],"alerts":{"rate_limit_per_target":"5/min","targets":[{"name":"slack","kind":"webhook","template":"switchboard","conversation":"C0123456789","url":"http://switchboard.switchboard.svc.cluster.local:8080/v1/messages","auth":{"bearer_env":"CORE_AGENT_SWITCHBOARD_TOKEN"}}]}}' "/out/$b/.agents/config.json" > "/tmp/aug-$b.json"; \
-      aug_scope=""; aug_lscope=""; if [ "$b" = "gke-chat" ]; then aug_scope="smoke,smoke-b/us-central1,fleet:smoke-host"; aug_lscope="smoke,smoke-b/us-central1"; fi; \
+      aug_scope=""; aug_lscope=""; if [ "$b" = "gke-chat" ]; then aug_scope="smoke,smoke-b/us-central1,fleet:smoke-host"; aug_lscope="smoke,smoke-b/us-central1,fleet:smoke-host"; fi; \
       boot "$b-augmented" "/tmp/aug-$b.json" "--agents-dir=/out/$b/.agents" "$VCS_TASK_FLAGS" "$b" "$aug_scope" "$aug_lscope"; \
     done
 # Boot-check gke-watchboard (#133): base and alert-only augmented (never
-# VCS or propose-change), verifying lookout-only 8-tool MCP registration,
+# VCS or propose-change), verifying lookout-only 9-tool MCP registration,
 # native AGENTS.md, and k8s-triage skill loading (with playbooks beside it).
 RUN set -e; mkdir -p /tmp/content; \
     boot_wb() { \
@@ -312,7 +313,7 @@ RUN set -e; mkdir -p /tmp/content; \
           kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; \
           echo "recipe $label: GET /sessions/$sid/mcp failed:"; cat "/tmp/smoke-$label.log"; exit 1; \
         fi; \
-        if ! jq -e '(.servers | map(.name)) == ["lookout"] and (.servers[] | select(.name=="lookout") | (.tools | map(.name) | sort)) == ["lookout_k8s_event_timeline","lookout_k8s_list_clusters","lookout_k8s_list_resources","lookout_k8s_resource_spec","lookout_k8s_state_edges","lookout_k8s_triage_delta","lookout_k8s_triage_logs","lookout_k8s_triage_workload"]' "/tmp/smoke-$label-mcp.json" >/dev/null; then \
+        if ! jq -e '(.servers | map(.name)) == ["lookout"] and (.servers[] | select(.name=="lookout") | (.tools | map(.name) | sort)) == ["lookout_k8s_event_timeline","lookout_k8s_explain_fields","lookout_k8s_list_clusters","lookout_k8s_list_resources","lookout_k8s_resource_spec","lookout_k8s_state_edges","lookout_k8s_triage_delta","lookout_k8s_triage_logs","lookout_k8s_triage_workload"]' "/tmp/smoke-$label-mcp.json" >/dev/null; then \
           kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; \
           echo "recipe $label: unexpected watchboard MCP tools:"; cat "/tmp/smoke-$label-mcp.json"; cat "/tmp/smoke-$label.log"; exit 1; \
         fi; \

@@ -30,6 +30,7 @@ tools:
   - k8s_list_resources
   - k8s_state_edges
   - k8s_triage_delta
+  - k8s_explain_fields
   # Active leeway MCP tool (gke-chat).
   - report
   # Retired hosted GKE MCP read tools (retained for re-grading pre-#131 archives).

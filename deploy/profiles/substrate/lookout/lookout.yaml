@@ -92,7 +92,7 @@ spec:
         fsGroup: 65532
       containers:
         - name: lookout
-          image: ghcr.io/go-steer/lookout:v0.46.0-gke@sha256:d16db0ce086adfdff82d7a99879c9c2965f04cb5c921ac7e3d1990116a9c6d9c
+          image: ghcr.io/go-steer/lookout:v0.49.0-gke@sha256:afe1e4ad56c25885e958f32c70de210dae338d1816fd4bb8ebe422c19c5e84a3
           args:
             - --in-cluster
             # An environment overlay replaces these two (args 1 and 2).
@@ -111,10 +111,17 @@ spec:
             - --ax-watchboard-task-template=/etc/lookout-ax/watchboard-task.yaml
             - --token-env=AGENT_TOKEN
             - --log-level=debug
-            # Reactive sources only: topology-drift and compute-class are
-            # scheduled leeway report posture (#127), not streaming watch
-            # sources. Keep at the end so args 1 and 2 stay at their indices.
-            - --sources=k8s-events,object-state,rollout,workload,autoscaling,saturation,degradation,expiry,capacity,ingress,gateway
+            # Raise the enrichment bundle budget and wire-body ceiling together
+            # so full v0.49.0 bundle.Build output (spec=, status=, ConfigMap
+            # values) lands on turn 1 while keeping headroom under core-agent's
+            # 131072-byte attach.max_inject_bytes ceiling.
+            - --enrich-cap=32768
+            - --inject-max-bytes=65536
+            # Reactive sources only (plus opt-in app-logs): topology-drift and
+            # compute-class are scheduled leeway report posture (#127), not
+            # streaming watch sources. Keep at the end so args 1 and 2 stay at
+            # their indices.
+            - --sources=k8s-events,object-state,rollout,workload,autoscaling,saturation,degradation,expiry,capacity,ingress,gateway,app-logs
           env:
             - name: AGENT_TOKEN
               valueFrom:

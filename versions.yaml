@@ -114,24 +114,21 @@ components:
 
   - name: core-agent
     source: github.com/go-steer/core-agent
-    version: 1b15d2371a382a64e2e0962c94a83f968633ce97
+    version: 0aa9ea47fe2db9b5af6a75ed1266764f1b30297d
     profiles: [substrate]
     note: >-
-      main (v3.3.0-dev at 1b15d237, post-v3.2.0), pinned by commit because
-      images/agent builds it from source and checks what it fetched. Adds
-      model.thinking_level and core-models v0.16.0 (core-agent#1605), omits
-      MCP elicitation capability in headless/non-TUI runs (#1606), skips
-      digest wrapping on subagents lacking retrieve_raw (#1604), keeps
-      router-facing subagent descriptions out of child ADK identity prompts
-      (#1607), and gates the Gemini parallelism quirk on each agent's
-      enabled tool surface (#1608). Carries all v3.2.0 changes: pure-Go
-      vcs_* tools over core-vcs v1.2.0 (with shared bare object caches under
-      <workspace_dir>/.cache, #1490, #1581), builtin:propose-change,
-      deferred VCSEventSink audit writes (#1571), lexical + symlink
-      containment on open-prefix permission rules (#1579), Go 1.26.11 for
-      GO-2026-6859 (#1549), per-specialist content roots (#1498),
-      agent.max_steps (#1500), loopback attach Host guard (#1358), and
-      attach-token session serving (#1483, #1485).
+      v3.3.1 (0aa9ea47fe2db9b5af6a75ed1266764f1b30297d), pinned by full commit
+      SHA because images/agent builds it from source and checks what it
+      fetched. Bumps core-models to v0.17.3 (#1756), hardens workspace trust
+      across all MCP transports and security-relevant config fields (#1750,
+      #1755), activates OS sandbox drivers in auto mode with clean fallback
+      (#1752), aligns bash/multi-session permission checks (#1753), scrubs
+      worktree env and guards fetch_url (#1751), adds configurable
+      attach.max_inject_bytes up to 128 KiB with 64 KiB default (#1676,
+      #1706), adds safety.progress_guard spend-without-progress watchdog
+      guardrails (#713), adds agent.max_daily_cost_usd rolling 24h cap (#1275)
+      and soft_budget_threshold wrap-up notices (#1653), removes embedded
+      mast-web (#1712), and builds on Go 1.27.5 (#1675).
 
   - name: agent
     source: github.com/go-steer/shipmind
@@ -158,68 +155,47 @@ components:
 
   - name: k8s-lookout
     source: github.com/go-steer/k8s-lookout
-    version: v0.46.0
+    version: v0.49.0
     profiles: [substrate]
     images:
       - name: lookout
-        ref: ghcr.io/go-steer/lookout:v0.46.0-gke@sha256:d16db0ce086adfdff82d7a99879c9c2965f04cb5c921ac7e3d1990116a9c6d9c
+        ref: ghcr.io/go-steer/lookout:v0.49.0-gke@sha256:afe1e4ad56c25885e958f32c70de210dae338d1816fd4bb8ebe422c19c5e84a3
     manifests:
-      - deploy/12-clusterrole-watcher.yaml
-      - deploy/14-role-watcher-capacity.yaml
+      - deploy/base/12-clusterrole-watcher.yaml
+      - deploy/base/14-role-watcher-capacity.yaml
     note: >-
       Runs with the ax sink, opening one ax task per incident, and built
       into images/agent (-tags allproviders) so gke-chat serves lookout mcp
       --tools=k8s_audit_all (#127, #144). Only the watcher ClusterRole and
-      kube-system capacity Role are vendored; the substrate profile's
-      deployment is shaped for the ax sink (deploy/profiles/substrate/lookout).
-      v0.43 speaks the ax fork's v1 port (12dbe16) and reaches Substrate's
-      router over mTLS; it rolls with ax-server. v0.43.1 stops re-opening
-      a resolved incident when a relist re-delivers its unchanged Event
-      (shipmind#60). v0.44.0 negotiates Protobuf by default on typed
-      Kubernetes clients (k8s-lookout#824), paginates, trims, and streams
-      high-cardinality pod/event lists and copy-on-write graph edges for
-      200k-pod watch/read scale (#825, #830, #831), includes steward
-      v0.4.0 (#819), and builds on Go 1.26.11 for GO-2026-6859 (#826).
-      v0.45.0 removes the in-tree leeway sources, flags, CRDs and signal
-      kinds (#842; the vendored ClusterRole loses its LeewayPolicy rule),
-      gates FailedScheduling on autoscaler verdicts and a count/span
-      debounce (5 events over 2m, or up to 15m after a triggered scale-up;
-      on by default with the capacity source, which this profile enables)
-      (#835), reads
-      events.k8s.io/v1 Series counts (#833), runs audit computeclass and
-      audit ai inside audit all (#845), and gives lookout mcp injected
-      Google auth, CREDENTIAL_PROXY_URL routing, GKE cluster paths and
-      offline tools/list (#858), so an agent task can run it without a
-      wrapper. v0.46.0 improves lookout mcp ergonomics (#867): MCP-worded
-      errors/descriptions, default all_namespaces: true on namespace-scoped
-      audit tools, inapplicable scope properties stripped from schemas,
-      unconfigured server-flag tools hidden, single-caller stdio per-cluster
-      queueing, severity-sorted response truncation before 100 KB cap, and
-      structured elicit=cluster access logging. Upstream deprecates the root
-      deploy/*.yaml paths vendored here in favour of deploy/base/ (#852);
-      they are still shipped.
+      kube-system capacity Role are vendored (migrated to deploy/base/,
+      #852); the substrate profile's deployment is shaped for the ax sink
+      (deploy/profiles/substrate/lookout). v0.47.0-v0.49.0 auto-add the
+      k8s_explain_fields glossary tool whenever any selected tool has
+      Output glossary fields (#878), include complete spec=, status=,
+      ConfigMap values (configmaps get), LimitRanges (limitranges list),
+      Service callers/callees, and storm member bundles in sentinel
+      enrichment (#899, #918, #926, #927, #929, #938, #942), add the
+      opt-in app-logs source with critical applogs.error_surge alerts
+      (#950, #957), drop readiness probe noise during container startup
+      and pod deletion (#944, #946, #949), and build on Go 1.26.12 (#923).
 
   - name: leeway
     source: github.com/go-steer/leeway
-    version: v0.1.9
+    version: v0.1.10
     profiles: [substrate]
     images:
       - name: leeway
-        ref: ghcr.io/go-steer/leeway:v0.1.9@sha256:d1dbbcb72e751d6556ded1541bd8ac37087e33aeb0ef357bbb43eee561f5f1d0
+        ref: ghcr.io/go-steer/leeway:v0.1.10@sha256:e74bbafb4800af958d2e031f762f0e260fcc0377c5a8a9cd1ae8e56f295dbb98
     note: >-
-      v0.1.9 (4e0a87effbc4a413f82a9f94785c5c40a9d61cd5): runtime placement
+      v0.1.10 (a2dee1f23db41e3f8af4a46a94ee68c01deb003f): runtime placement
       skew and ComputeClass priority-rank posture (leeway report,
       leeway.report/v1alpha1), with deterministic Finding.Remediation YAML
       and addon-reconciled platform_managed guards (shipmind#127,
-      shipmind#134). v0.1.8 adds leeway mcp (a stdio MCP server with one
-      read-only report tool), injected Google auth and a client-go
-      CREDENTIAL_PROXY_URL path (#37), so an agent task can run it
-      without a wrapper. v0.1.9 adds async notifications/cancelled handling,
-      a whole-call --timeout deadline across discovery and collection, an
-      ambient multi-cluster sweep guard when clusters/clusters_from are
-      omitted, array clusters acceptance, and nearest-field unknown-key
-      hints (#41), plus conflicting-affinity context in platform_managed
-      summaries and ShellMode kubeconfig discovery fixes (#27). Built from
+      shipmind#134). v0.1.10 adds GKE Fleet (fleet:<host-project>) discovery
+      in --clusters-from and LEEWAY_CLUSTERS_FROM (matching k8s-lookout's
+      fleet syntax across ADC, --google-auth=injected, CREDENTIAL_PROXY_URL,
+      and WATCHER_BROKER_URL) while preserving leeway mcp's unscoped
+      multi-cluster refusal guard, and includes the #50 fix. Built from
       source into images/agent alongside lookout, where gke-chat runs leeway
       mcp; nothing in the substrate profile renders the published image yet.
       No LeewayPolicy or ClusterLeewayPolicy CRDs are vendored or installed
@@ -227,11 +203,11 @@ components:
 
   - name: substrate-scope
     source: github.com/go-steer/substrate-scope
-    version: d52a8aab965cc5c4cf0d5e5e6e8e6480447e560a
+    version: 7527a5a803048b8f5546dc62ad16176a362312e8
     profiles: [substrate]
     images:
       - name: substrate-scope
-        ref: ghcr.io/go-steer/shipmind/substrate-scope:d52a8aab965cc5c4cf0d5e5e6e8e6480447e560a@sha256:751ca05d32a86f6cd8a785d78ae39c2ef2a697752903a4f25f6bec177d60552e
+        ref: ghcr.io/go-steer/shipmind/substrate-scope:7527a5a803048b8f5546dc62ad16176a362312e8@sha256:dacbb46943663d9917d1b9384a83b12f3410c2f40bc4fd44f818c1ab55786866
     manifests:
       - deploy/namespace.yaml
       - deploy/substrate-scope.yaml
@@ -278,11 +254,11 @@ components:
 
   - name: switchboard
     source: github.com/go-steer/switchboard
-    version: v0.11.0
+    version: v0.11.1
     profiles: [standalone, substrate]
     images:
       - name: switchboard
-        ref: ghcr.io/go-steer/switchboard:0.11.0@sha256:7208f02d1810d2cec05456a0a72779db36c18e913ec8e0d2ebc2e1d592e3c2bc
+        ref: ghcr.io/go-steer/switchboard:0.11.1@sha256:b5d8019c25d0db166974b1160e9936df35262c86bb297901366e8c8c41b8bc1c
     manifests:
       - deploy/base/11-serviceaccount.yaml
       - deploy/base/16-networkpolicy.yaml
@@ -298,12 +274,16 @@ components:
       the first inbound reply in an unbound outbound-ingress thread with the
       remembered posts, PATCH edits, and continuation rollovers in that
       thread (switchboard#194) so a reply on an autonomous incident alert
-      carries the diagnosis without chat-history scopes, and builds on Go
-      1.26.11 for GO-2026-6859. v0.11.0 streams subagent inner-tool progress
-      (`_fallback`, `propose-change`, awaited `spawn_agent`) in `status` and
-      `stream` modes across Slack and Google Chat (switchboard#193) and
-      surfaces tool activity on agent frames carrying both narration text and
-      `functionCall` parts (switchboard#197). It starts agents as ax tasks
+      carries the diagnosis without chat-history scopes. v0.11.0 streams
+      subagent inner-tool progress (`_fallback`, `propose-change`, awaited
+      `spawn_agent`) in `status` and `stream` modes across Slack and Google
+      Chat (switchboard#193) and surfaces tool activity on agent frames
+      carrying both narration text and `functionCall` parts
+      (switchboard#197). v0.11.1 draws a turn's tool activity as one kept
+      task card on Slack (#180) and Google Chat cardsV2 (#203), retires
+      failed agent starters in place and surfaces Retry-After (#204), and
+      upgrades Go to 1.26.12 plus x/net, otel, and go-jose for six
+      govulncheck findings (#209). It starts agents as ax tasks
       (switchboard docs/ax-backend.md): one per Slack thread, reached through
       Substrate's router over mTLS. deploy/switchboard/slack runs its Slack
       gateway in front of the SRE triage agent; an environment opts in by

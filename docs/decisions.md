@@ -4,6 +4,90 @@ Newest first. Each entry: what was decided, why, and what was rejected.
 A decision that changes gets a new entry pointing at the old one; old
 entries are not edited.
 
+## 2026-12-22: Platform BOM refresh (core-agent v3.3.1, k8s-lookout v0.49.0, switchboard v0.11.1, leeway v0.1.10), paired inject/enrichment caps, progress_guard, app-logs, and keeping gemini-3.8-flash
+
+Amends 2026-11-28 ("Live cluster scope replaces the static agent.clusters
+table (#104)"), 2026-11-28 ("lookout's watchboard runs its own read-only
+gke-watchboard recipe and task template (#133)"), and 2026-11-28 ("Native
+flat gke-triage-f, lookout-only read path across all recipes, and pinned
+k8s-lookout skills (#131, #144)").
+
+1. **Paired enrichment and inject ceilings (`--enrich-cap=32768`,
+   `--inject-max-bytes=65536`, `attach.max_inject_bytes: 131072`).**
+   `k8s-lookout` `v0.49.0`'s sentinel enrichment runs `bundle.Build` with
+   complete `spec=`, `status=`, ConfigMap `spec.config_data`, and
+   LimitRange defaults (`deploy/base/12-clusterrole-watcher.yaml` adds
+   `configmaps` `get` and `limitranges` `list`), which routinely exceeds
+   `lookout`'s 4096-byte `--enrich-cap` default and 8192-byte
+   `--inject-max-bytes` default (`Payload.FitTo` drops `Enrichment` first
+   when wire size exceeds `--inject-max-bytes`). Setting
+   `--enrich-cap=32768` and `--inject-max-bytes=65536` in
+   `deploy/profiles/substrate/lookout/lookout.yaml` alongside
+   `attach.max_inject_bytes: 131072` (core-agent `v3.3.1`'s ceiling) in
+   `gke-triage-f`, `gke-watchboard`, and `gke-chat` guarantees
+   `attach.max_inject_bytes (131072) > --inject-max-bytes (65536) >=
+   --enrich-cap (32768) + double-JSON wire overhead` so full turn-1
+   bundles land without shedding. `e2e/scenarios/triage-overflow` is
+   resized with a ~23 KiB ConfigMap routing table and ~7 KiB of distinct
+   boot log templates so `spec..radius` fit under 32768 bytes while
+   `section=logs` still reliably overflows into `overflow section=logs`.
+2. **`k8s_explain_fields` auto-added glossary tool (9 / 10 lookout tools).**
+   `k8s-lookout` `v0.49.0` (#878) automatically exposes
+   `k8s_explain_fields` whenever any selected tool carries Output glossary
+   fields, moving `gke-triage-f` and `gke-watchboard` from 8 to 9 `lookout`
+   tools and `gke-chat` from 9 to 10. All three recipes allowlist
+   `mcp:lookout_k8s_explain_fields*` and mark `k8s_explain_fields`
+   `mutating: false` in `tools.policies` so `permissions.mode: "ask"` turns
+   do not stall 30s and deny.
+3. **`safety.progress_guard` and `agent.max_daily_cost_usd` (omitting
+   `soft_budget_threshold`).** All three recipes configure
+   `safety.progress_guard` (`gke-triage-f`: warn $0.25 / max $0.75 /
+   min_turns 4; `gke-watchboard`: warn $0.20 / max $0.50 / min_turns 3;
+   `gke-chat`: warn $0.50 / max $1.50 / min_turns 6) and process-wide
+   rolling 24-hour `agent.max_daily_cost_usd` (`gke-triage-f`: $10,
+   `gke-watchboard`: $15, `gke-chat`: $50). `agent.soft_budget_threshold`
+   is deliberately omitted because in `core-agent` `v3.3.1`
+   (`pkg/config/config.go`) it only fires for autonomous/background
+   subagents, whereas `shipmind` tasks run with `--no-background-agents`
+   and synchronous `mode: "chat"` `propose-change`.
+4. **Opt-in `app-logs` source enabled in `substrate`.**
+   `deploy/profiles/substrate/lookout/lookout.yaml` appends `app-logs` to
+   `--sources` (keeping `--cluster-name=CLUSTER` and
+   `--namespace=NAMESPACES` at `args[1]` and `args[2]`). The vendored
+   `ClusterRole/lookout-ax-watch` (`deploy/base/12-clusterrole-watcher.yaml`)
+   already grants `pods/log` `get`.
+5. **Pass `fleet:` scopes through to `LEEWAY_CLUSTERS_FROM`.** Now that
+   `leeway` `v0.1.10` supports `fleet:<host-project>` discovery natively,
+   `internal/agent.leewayScope` passes `fleet:` entries through to
+   `LEEWAY_CLUSTERS_FROM` (removing the `v0.1.9` filter workaround) while
+   continuing to omit explicit `path:` entries so `leeway mcp`'s unscoped
+   ambient multi-cluster refusal guard stays active.
+6. **Keep `gemini-3.8-flash` pinned across all three recipes.**
+   `core-agent` `v3.3.1` brings `core-models` `v0.17.3`, which retains
+   `gemini-3.8-flash` at $0.75/$3.75 per MTok (1M context) alongside newly
+   added Gemini 4 models (`gemini-4-hydrogen` at $1.50/$7.50,
+   `gemini-4-neon` at $3/$15, `gemini-4-argon` and `gemini-4-carbon` at
+   $4/$20). Keeping `gemini-3.8-flash` preserves our calibrated cost and
+   latency baseline until scenario/canary evaluation justifies a 2×–5.3×
+   spend increase.
+7. **`core-agent` `v3.3.1` hardening (`S1`–`S4`) verified compatible.**
+   `task-core-agent.yaml.tmpl` already passes `CORE_AGENT_TRUSTED_DIRS`
+   covering `/workspace/repo` and `/opt/core-agent/recipes/<bundle>/.agents`,
+   disables `bash` across all tasks, uses built-in `vertex` provider and
+   stdio MCP, and leaves `safety.sandbox.mode` at `"auto"` (which falls
+   back cleanly to in-harness policy containment in distroless gVisor with
+   no `bwrap` or Landlock requirement).
+
+**Rejected:**
+- Raising `--enrich-cap` without raising `--inject-max-bytes` (lookout's
+  8192-byte default drops `Enrichment` in `Payload.FitTo` before the
+  request leaves lookout).
+- Upgrading recipe model pins to `gemini-4-hydrogen` or `gemini-4-neon`
+  in the same BOM refresh without a controlled canary/scenario comparison
+  (doubles to quadruples model spend and confounds BOM-refresh telemetry).
+- Passing explicit `path:` entries into `LEEWAY_CLUSTERS_FROM` (still
+  disables `leeway mcp`'s unscoped ambient multi-cluster refusal guard).
+
 ## 2026-11-28: Live cluster scope replaces the static agent.clusters table (#104)
 
 Supersedes the static `agent.clusters` list in `shipmind.yaml` and the
