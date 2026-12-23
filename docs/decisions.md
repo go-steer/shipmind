@@ -4,6 +4,93 @@ Newest first. Each entry: what was decided, why, and what was rejected.
 A decision that changes gets a new entry pointing at the old one; old
 entries are not edited.
 
+## 2026-12-23: Substrate v1.1.0 cutover and staying on `mastersingh24/ax` over `google/ax` v0.4.0/main
+
+1. **Pin Agent Substrate `v1.1.0` (all 12 images) and `mastersingh24/ax`
+   `eb07b91110` (`go.ate.dev/substrate v1.1.0`).** `versions.yaml` moves
+   `substrate` to `v1.1.0` (updating all 10 upstream
+   `ghcr.io/agent-substrate/substrate/*` digests, bumping `envoy` to
+   `v1.40.0`, and keeping `postgres:18-alpine` at its unchanged `v1.1.0`
+   manifest digest), updates `deploy/profiles/substrate/workers/workerpool.yaml`
+   to `ateworker-gvisor:v1.1.0`, moves `ax` and `ax-runner` to
+   `eb07b911104ed87249723fae84269bed39f35ee6` with the published `ax-server`
+   digest, and re-vendors `deploy/vendor/ax/`.
+2. **Substrate `v1.1.0` breaking-change audit & cluster cutover notes.**
+   - **WorkerPool `NetworkPolicy` (`#4364`):** Substrate `v1.1.0` restricts
+     worker pod egress to `atenet-egress` (TCP 443 and 8443) and DNS (port
+     53). All `shipmind` agent egress (`aiplatform.googleapis.com`,
+     `container.googleapis.com`, `gkehub.googleapis.com`,
+     `*.<region>.gke.goog`, `api.github.com`, `github.com`, and plain-HTTP
+     `http://switchboard.switchboard.svc.cluster.local:8080`) tunnels from
+     worker pods to `atenet-egress` on TCP 443/8443 (`atenet-egress`
+     originates the upstream connection to `switchboard:8080`, which
+     `deploy/switchboard/slack`'s `NetworkPolicy` already admits), and GKE
+     serves DNS on port 53. No extra `NetworkPolicy` is needed on
+     `ax-workers`.
+   - **`credential_uri` validation (`#4210`):** Egress policies now reject
+     `credential_uri` values with an uppercase scheme, trailing `?` or `#`,
+     `.` or `..` path segments, or length > 1024 characters. Every URI
+     rendered by `agents/sre-triage/ax/task-core-agent.yaml.tmpl`
+     (`ate-secret://k8s.io/default/ate-credentials/<secret>/<key>`) complies,
+     `agent.vcs.secret` is constrained to a lowercase DNS label (`<= 63`
+     chars) in `internal/env`, and `TestTaskCredentialURIsSubstrateV11`
+     enforces the `#4210` rules across incident, watchboard, chat, and audit
+     task templates in CI.
+   - **`gvisor-default` `v7 -> v9` files-only resume (`#4467`):** `v1.1.0`
+     moves `gvisor-default` to `v9` (gVisor `20261207.3`) and disables `v6`
+     and `v7` (`v1.0.1`'s default), so actors suspended prior to the upgrade
+     resume **files-only** (without memory) on first wake. `core-agent`
+     `v3.3.1` persists sessions under `/workspace/.core-agent/sessions.db`
+     with its local eventlog, durable write gate, and tail repair, and
+     `ax-task-runner` keeps its first-run marker on `/workspace`, so
+     suspended tasks recover cleanly with conversation history intact.
+   - **`UpdateActor` unknown protobuf tag 11 during rolling upgrade
+     (`#3735`):** Mixed `v1.0.x`/`v1.1.0` `ate-api-server` replicas can
+     reject `UpdateActor` calls with `INVALID_ARGUMENT` on tag 11
+     (`status.worker_assignment.actor_activation_uid`) until the rollout
+     completes. Neither `shipmind` nor `mastersingh24/ax` (`ax-server`)
+     calls `UpdateActor`, so both are unaffected; any transient Substrate
+     controller error clears once `ate-api-server` finishes rolling.
+   - **Post-install patches & upgrade order:** Verified against `v1.1.0`
+     manifests that `DaemonSet/ate-system/atelet` still has no `nodeSelector`
+     and `Deployment/ate-system/atenet-router` still has `containers[0]`
+     named `atenet-router` with `terminationGracePeriodSeconds: 60`, so
+     `internal/deploy/substrate.go` applies unchanged. On live overlays
+     (`go-steer/shipmind-deploy`), finish rolling `WorkerPool/ax-pool` to
+     `ateworker-gvisor:v1.1.0` before step 4b of Substrate's upgrade, then
+     reconcile `ax-server` via `shipmind up`.
+3. **Stay on `mastersingh24/ax` rather than adopting `google/ax` `v0.4.0` /
+   `main`.** Upstream `google/ax` `v0.4.0` added `Gateway` egress +
+   credential injection (`#567`, `#585`), a read-only `ax-runner-volume`
+   image mounted into pure task images (`#619`–`#622`), `Profile` template
+   resolution (`#586`), `Workspace` snapshot pre-warming (`#592`), and
+   `ax promote` (`#618`). However, upstream still lacks four capabilities
+   `shipmind` depends on in production:
+   - `spec.http.port` pass-through with readiness wait (`google/ax#501`,
+     closed as duplicate of `#549`);
+   - `spec.idle.suspendAfter` and `spec.onCompletion` automatic suspension
+     (`google/ax#420`) to reclaim `ax-pool`'s 12 actor slots;
+   - worker-drain synchronous suspend and `RevertedAfterWorkerLoss` /
+     `RevertedAfterFailedSuspend` recovery (`mastersingh24/ax#1`,
+     `agent-substrate/substrate#1707`);
+   - memory-snapshot resume (`--snapshot-scope full`, `google/ax#443`;
+     upstream uses `VOLUMES` only).
+   In addition, `google/ax` `v0.4.0` split `ax.proto` into per-resource
+   `buf`-managed files (`#564`, `#565`), reshaped `v1alpha1` `Task`,
+   `ObjectMeta`, and `WorkspaceRef` field numbers (`#587`, `#599`, `#605`),
+   and renamed `Goal.spec` to `Goal.text` (`#604`). Migrating past
+   `241bc4d` therefore requires coordinated wire/client upgrades across
+   `k8s-lookout`, `switchboard`, `substrate-scope`, and `shipmind` for
+   zero net gain while the four fork-only features remain absent upstream.
+
+**Rejected:**
+- Switching to `google/ax` `v0.4.0` / `main` now (loses HTTP readiness
+  pass-through, idle suspend, worker-drain suspend, and memory snapshots
+  while forcing a 4-repo `v1alpha1` proto migration).
+- Adding a permissive worker `NetworkPolicy` on `ax-workers` ahead of
+  Substrate `v1.1.0` `#4364` (unnecessary: all `shipmind` agent egress
+  already traverses `atenet-egress` on 443/8443 and DNS on 53).
+
 ## 2026-12-22: Platform BOM refresh (core-agent v3.3.1, k8s-lookout v0.49.0, switchboard v0.11.1, leeway v0.1.10), paired inject/enrichment caps, progress_guard, app-logs, and keeping gemini-3.8-flash
 
 Amends 2026-11-28 ("Live cluster scope replaces the static agent.clusters

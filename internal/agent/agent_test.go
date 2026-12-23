@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -1888,5 +1889,80 @@ func TestRecipeV331ConfigTuning(t *testing.T) {
 		if !foundExplain {
 			t.Errorf("%s tools.policies missing k8s_explain_fields", bundle)
 		}
+	}
+}
+
+// TestTaskCredentialURIsSubstrateV11 verifies that every credentialUri rendered
+// across incident, watchboard, chat, and audit task templates satisfies
+// Substrate v1.1.0 (#4210) validation: lowercase scheme, no '?' or '#', no
+// '.' or '..' path segments, and total length <= 1024 characters.
+func TestTaskCredentialURIsSubstrateV11(t *testing.T) {
+	e := testEnv()
+	e.Agent.IdleSuspendAfter = "5m"
+	e.Agent.ChatImage = e.Agent.IncidentImage
+	e.Agent.VCS = &env.VCS{
+		Secret:         "github-token",
+		IncidentAutoPR: true,
+		Repositories:   []env.Repository{{Repository: "org/repo"}},
+	}
+	e.Slack = &env.Slack{App: "shipmind", Command: "/shipmind", AlertChannel: "C0123456789"}
+	e.Audits = &env.Audits{AutoPR: true}
+
+	cases := []struct {
+		name      string
+		wantCount int
+		render    func() ([]byte, error)
+	}{
+		{"incident", 4, func() ([]byte, error) { return Task(root, e, tok) }},
+		{"watchboard", 2, func() ([]byte, error) { return WatchboardTask(root, e, tok) }},
+		{"chat", 3, func() ([]byte, error) { return ChatTask(root, e, tok) }},
+		{"audit", 3, func() ([]byte, error) { return AuditTask(root, e, tok) }},
+	}
+
+	schemeRE := regexp.MustCompile(`^[a-z][a-z0-9+.-]*$`)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := tc.render()
+			if err != nil {
+				t.Fatalf("render %s: %v", tc.name, err)
+			}
+			var doc struct {
+				Spec struct {
+					Egress []struct {
+						Credentials []struct {
+							CredentialURI string `yaml:"credentialUri"`
+						} `yaml:"credentials"`
+					} `yaml:"egress"`
+				} `yaml:"spec"`
+			}
+			if err := yaml.Unmarshal(raw, &doc); err != nil {
+				t.Fatalf("unmarshal %s: %v", tc.name, err)
+			}
+			count := 0
+			for _, rule := range doc.Spec.Egress {
+				for _, cred := range rule.Credentials {
+					uri := cred.CredentialURI
+					count++
+					if len(uri) == 0 || len(uri) > 1024 {
+						t.Errorf("credentialUri %q: length %d outside (0, 1024]", uri, len(uri))
+					}
+					scheme, rest, ok := strings.Cut(uri, "://")
+					if !ok || !schemeRE.MatchString(scheme) {
+						t.Errorf("credentialUri %q: scheme must be lowercase RFC 3986", uri)
+					}
+					if strings.ContainsAny(uri, "?#") {
+						t.Errorf("credentialUri %q: must not contain '?' or '#'", uri)
+					}
+					for _, seg := range strings.Split(rest, "/") {
+						if seg == "." || seg == ".." {
+							t.Errorf("credentialUri %q: must not contain '.' or '..' path segments", uri)
+						}
+					}
+				}
+			}
+			if count != tc.wantCount {
+				t.Fatalf("%s task rendered %d credentialUri entries, want %d", tc.name, count, tc.wantCount)
+			}
+		})
 	}
 }

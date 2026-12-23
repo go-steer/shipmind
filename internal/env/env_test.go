@@ -141,6 +141,7 @@ func TestParseErrors(t *testing.T) {
 		{"vcs without chatImage", strings.Replace(good, "expect:", "  vcs:\n    secret: gh-token\n    repositories:\n      - repository: org/repo\nexpect:", 1), "needs agent.chatImage"},
 		{"vcs chatAutoApprove without chatImage", strings.Replace(good, "expect:", "  vcs:\n    secret: gh-token\n    incidentAutoPR: true\n    chatAutoApprove: true\n    repositories:\n      - repository: org/repo\nexpect:", 1), "agent.vcs.chatAutoApprove: needs agent.chatImage"},
 		{"vcs bad secret", withVCS("    secret: Bad_Secret\n    repositories:\n      - repository: org/repo\n"), "agent.vcs.secret"},
+		{"vcs secret too long", withVCS("    secret: " + strings.Repeat("a", 64) + "\n    repositories:\n      - repository: org/repo\n"), "agent.vcs.secret"},
 		{"vcs no repos", withVCS("    secret: gh-token\n    repositories: []\n"), "at least one repository"},
 		{"vcs bad repo", withVCS("    secret: gh-token\n    repositories:\n      - repository: org\n"), "agent.vcs.repositories[0].repository"},
 		{"vcs dot traversal repo", withVCS("    secret: gh-token\n    repositories:\n      - repository: ../repo\n"), "agent.vcs.repositories[0].repository"},
