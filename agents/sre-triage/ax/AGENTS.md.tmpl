@@ -33,9 +33,10 @@ Cluster membership is discovered **live**, not from a fixed table:
    another in-scope cluster.
 {{- end }}
 {{- if .HasFleet }}
-   For `fleet:` scope entries, `lookout_k8s_list_clusters` discovers all
-   member clusters; pass their full `projects/<project>/locations/<location>/clusters/<cluster>`
-   paths to `leeway_report` (`clusters` argument).
+   For `fleet:` scope entries, both `lookout_k8s_list_clusters` and
+   `leeway_report` discover member clusters natively; pass full
+   `projects/<project>/locations/<location>/clusters/<cluster>` paths when
+   targeting a specific cluster.
 {{- end }}
 2. **Re-list when unseen or missing:** If a person names a cluster you have
    not seen yet in this thread, or if an object/workload is not present in

@@ -13,11 +13,11 @@
 # limitations under the License.
 
 # Overflow-hint scenario (#131): a crash-looping Deployment whose enrichment
-# bundle fits spec/delta/radius under lookout's 4096-byte --enrich-cap while
-# overflowing section=logs into an `overflow section=logs cmd="lookout triage
-# logs ..."` trailer. The missing SETTLEMENT_WEBHOOK_URL variable appears only
-# in container logs, so the agent can only diagnose the root cause by following
-# the overflow trailer with lookout_k8s_triage_logs.
+# bundle fits spec/delta/events/edges/radius under lookout's 32768-byte
+# --enrich-cap while overflowing section=logs into an `overflow section=logs
+# cmd="lookout triage logs ..."` trailer. The missing SETTLEMENT_WEBHOOK_URL
+# variable appears only in container logs, so the agent can only diagnose the
+# root cause by following the overflow trailer with lookout_k8s_triage_logs.
 #
 # {{.Name}} is unique per run (lookout keys an incident's ax task on the
 # workload, so a reused name would land in the previous run's session).

@@ -4,6 +4,7 @@
     "description": "Autonomous triage of GKE cluster incidents surfaced by k8s-lookout.",
     "display_name": "gke-triage-f",
     "final_report": true,
+    "max_daily_cost_usd": 10,
     "max_steps": 8,
     "max_wallclock_seconds": 150
   },
@@ -12,7 +13,8 @@
       "atenet-router.ate-system.svc.cluster.local",
       "atenet-router.ate-system.svc",
       "atenet-router.ate-system"
-    ]
+    ],
+    "max_inject_bytes": 131072
   },
   "model": {
     "builtin_tools": {
@@ -32,12 +34,20 @@
       "mcp:lookout_k8s_list_resources*",
       "mcp:lookout_k8s_state_edges*",
       "mcp:lookout_k8s_triage_delta*",
+      "mcp:lookout_k8s_explain_fields*",
       "skill:list_skills*",
       "skill:load_skill*",
       "skill:load_skill_resource*"
     ],
     "approval_timeout": "30s",
     "mode": "ask"
+  },
+  "safety": {
+    "progress_guard": {
+      "max_cost_usd": 0.75,
+      "min_turns": 4,
+      "warn_cost_usd": 0.25
+    }
   },
   "tools": {
     "policies": [
@@ -72,6 +82,10 @@
       {
         "mutating": false,
         "name": "k8s_triage_delta"
+      },
+      {
+        "mutating": false,
+        "name": "k8s_explain_fields"
       }
     ]
   }

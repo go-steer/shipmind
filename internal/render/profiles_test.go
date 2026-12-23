@@ -351,7 +351,7 @@ func TestSubstrateLookoutStorePersists(t *testing.T) {
 	}
 }
 
-const wantLookoutReactiveSources = "k8s-events,object-state,rollout,workload,autoscaling,saturation,degradation,expiry,capacity,ingress,gateway"
+const wantLookoutReactiveSources = "k8s-events,object-state,rollout,workload,autoscaling,saturation,degradation,expiry,capacity,ingress,gateway,app-logs"
 
 // checkSubstrateLookoutReactiveSources verifies #127 §1 on a rendered
 // substrate profile (or its lookout part):
@@ -410,9 +410,23 @@ func checkSubstrateLookoutReactiveSources(objs Objects) error {
 	if sourcesFlags[0] != wantLookoutReactiveSources {
 		return fmt.Errorf("lookout --sources = %q, want %q", sourcesFlags[0], wantLookoutReactiveSources)
 	}
+	if !slices.Contains(args, "--enrich-cap=32768") {
+		return fmt.Errorf("lookout args %v missing --enrich-cap=32768", args)
+	}
+	if !slices.Contains(args, "--inject-max-bytes=65536") {
+		return fmt.Errorf("lookout args %v missing --inject-max-bytes=65536", args)
+	}
 
-	if _, ok := objs.Find("ClusterRole", "", "lookout-ax-watch"); !ok {
+	cr, ok := objs.Find("ClusterRole", "", "lookout-ax-watch")
+	if !ok {
 		return fmt.Errorf("no ClusterRole lookout-ax-watch")
+	}
+	if err := checkClusterRoleGrants(cr, []rbacGrant{
+		{group: "", resource: "pods/log", verb: "get"},
+		{group: "", resource: "configmaps", verb: "get"},
+		{group: "", resource: "limitranges", verb: "list"},
+	}); err != nil {
+		return fmt.Errorf("ClusterRole lookout-ax-watch v0.49.0 grants: %w", err)
 	}
 	crb, ok := objs.Find("ClusterRoleBinding", "", "lookout-ax-watch")
 	if !ok {
@@ -639,6 +653,16 @@ patches:
 			name: "--sources=auto",
 			objs: setArgs(clone(), "--in-cluster", "--cluster-name=CLUSTER", "--namespace=NAMESPACES", "--sources=auto"),
 			want: `forbidden source "auto"`,
+		},
+		{
+			name: "missing --enrich-cap",
+			objs: setArgs(clone(), "--in-cluster", "--cluster-name=CLUSTER", "--namespace=NAMESPACES", "--inject-max-bytes=65536", "--sources="+wantLookoutReactiveSources),
+			want: "missing --enrich-cap=32768",
+		},
+		{
+			name: "missing --inject-max-bytes",
+			objs: setArgs(clone(), "--in-cluster", "--cluster-name=CLUSTER", "--namespace=NAMESPACES", "--enrich-cap=32768", "--sources="+wantLookoutReactiveSources),
+			want: "missing --inject-max-bytes=65536",
 		},
 		{
 			name: "missing capacity Role",

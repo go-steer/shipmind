@@ -270,11 +270,12 @@ func leewayScope(bundle string, scope []env.ClusterScope) string {
 	if bundle != ChatBundle {
 		return ""
 	}
-	// Omit both fleet: (rejected by leeway v0.1.9) and explicit path: entries
-	// (mapping path -> project/location sets configuredFrom in leeway v0.1.9,
-	// clearing ambientScope and bypassing its unscoped multi-cluster refusal
-	// guard). Explicit full cluster paths work directly in leeway_report.
-	return joinScopeTokens(scope, false, false)
+	// Pass project, project/location, and fleet: entries (leeway v0.1.10+
+	// supports fleet:<host-project> discovery natively). Still omit explicit
+	// path: entries: mapping path -> project/location sets configuredFrom in
+	// leeway, clearing ambientScope and bypassing its unscoped multi-cluster
+	// refusal guard; explicit full cluster paths work directly in leeway_report.
+	return joinScopeTokens(scope, false, true)
 }
 
 func joinScopeTokens(scope []env.ClusterScope, includePath, includeFleet bool) string {

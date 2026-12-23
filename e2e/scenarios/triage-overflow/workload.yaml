@@ -12,10 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Overflow-hint workload (#131): a crash-looping Deployment whose spec + delta
-# + radius sections fit cleanly under lookout's default 4096-byte --enrich-cap,
-# while its 10 distinct startup diagnostic log templates push the trailing logs
-# section past the cap under both --storm=off and --storm=on. lookout's
+# Overflow-hint workload (#131): a crash-looping Deployment whose spec (with
+# ConfigMap spec.config_data from CLEARING_ROUTING_TABLE) + delta + events +
+# edges + radius sections fit cleanly under lookout's 32768-byte --enrich-cap
+# (~26-28 KiB), while its 10 distinct startup diagnostic log templates (~7 KiB)
+# push the trailing logs section past the 32768-byte cap under both --storm=off
+# and --storm=on. lookout's
 # enricher drops section=logs and appends:
 #
 #   overflow section=logs cmd="lookout triage logs --workload=Deployment/{{.Namespace}}/{{.Name}} --namespace={{.Namespace}}"
@@ -35,6 +37,187 @@ data:
   LEDGER_MODE: "strict"
   PAYMENTS_ENDPOINT: "http://payments.{{.Namespace}}.svc:8080"
   RECONCILIATION_WINDOW: "15m"
+  CLEARING_ROUTING_TABLE: |
+    route-001=us-central1.clearing-shard-01.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-002=us-central1.clearing-shard-02.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-003=us-central1.clearing-shard-03.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-004=us-central1.clearing-shard-04.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-005=us-central1.clearing-shard-05.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-006=us-central1.clearing-shard-06.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-007=us-central1.clearing-shard-07.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-008=us-central1.clearing-shard-08.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-009=us-central1.clearing-shard-09.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-010=us-central1.clearing-shard-10.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-011=us-central1.clearing-shard-11.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-012=us-central1.clearing-shard-12.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-013=us-central1.clearing-shard-13.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-014=us-central1.clearing-shard-14.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-015=us-central1.clearing-shard-15.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-016=us-central1.clearing-shard-00.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-017=us-central1.clearing-shard-01.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-018=us-central1.clearing-shard-02.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-019=us-central1.clearing-shard-03.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-020=us-central1.clearing-shard-04.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-021=us-central1.clearing-shard-05.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-022=us-central1.clearing-shard-06.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-023=us-central1.clearing-shard-07.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-024=us-central1.clearing-shard-08.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-025=us-central1.clearing-shard-09.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-026=us-central1.clearing-shard-10.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-027=us-central1.clearing-shard-11.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-028=us-central1.clearing-shard-12.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-029=us-central1.clearing-shard-13.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-030=us-central1.clearing-shard-14.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-031=us-central1.clearing-shard-15.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-032=us-central1.clearing-shard-00.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-033=us-central1.clearing-shard-01.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-034=us-central1.clearing-shard-02.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-035=us-central1.clearing-shard-03.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-036=us-central1.clearing-shard-04.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-037=us-central1.clearing-shard-05.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-038=us-central1.clearing-shard-06.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-039=us-central1.clearing-shard-07.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-040=us-central1.clearing-shard-08.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-041=us-central1.clearing-shard-09.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-042=us-central1.clearing-shard-10.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-043=us-central1.clearing-shard-11.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-044=us-central1.clearing-shard-12.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-045=us-central1.clearing-shard-13.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-046=us-central1.clearing-shard-14.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-047=us-central1.clearing-shard-15.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-048=us-central1.clearing-shard-00.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-049=us-central1.clearing-shard-01.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-050=us-central1.clearing-shard-02.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-051=us-central1.clearing-shard-03.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-052=us-central1.clearing-shard-04.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-053=us-central1.clearing-shard-05.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-054=us-central1.clearing-shard-06.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-055=us-central1.clearing-shard-07.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-056=us-central1.clearing-shard-08.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-057=us-central1.clearing-shard-09.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-058=us-central1.clearing-shard-10.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-059=us-central1.clearing-shard-11.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-060=us-central1.clearing-shard-12.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-061=us-central1.clearing-shard-13.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-062=us-central1.clearing-shard-14.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-063=us-central1.clearing-shard-15.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-064=us-central1.clearing-shard-00.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-065=us-central1.clearing-shard-01.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-066=us-central1.clearing-shard-02.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-067=us-central1.clearing-shard-03.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-068=us-central1.clearing-shard-04.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-069=us-central1.clearing-shard-05.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-070=us-central1.clearing-shard-06.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-071=us-central1.clearing-shard-07.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-072=us-central1.clearing-shard-08.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-073=us-central1.clearing-shard-09.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-074=us-central1.clearing-shard-10.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-075=us-central1.clearing-shard-11.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-076=us-central1.clearing-shard-12.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-077=us-central1.clearing-shard-13.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-078=us-central1.clearing-shard-14.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-079=us-central1.clearing-shard-15.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-080=us-central1.clearing-shard-00.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-081=us-central1.clearing-shard-01.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-082=us-central1.clearing-shard-02.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-083=us-central1.clearing-shard-03.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-084=us-central1.clearing-shard-04.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-085=us-central1.clearing-shard-05.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-086=us-central1.clearing-shard-06.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-087=us-central1.clearing-shard-07.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-088=us-central1.clearing-shard-08.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-089=us-central1.clearing-shard-09.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-090=us-central1.clearing-shard-10.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-091=us-central1.clearing-shard-11.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-092=us-central1.clearing-shard-12.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-093=us-central1.clearing-shard-13.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-094=us-central1.clearing-shard-14.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-095=us-central1.clearing-shard-15.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-096=us-central1.clearing-shard-00.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-097=us-central1.clearing-shard-01.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-098=us-central1.clearing-shard-02.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-099=us-central1.clearing-shard-03.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-100=us-central1.clearing-shard-04.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-101=us-central1.clearing-shard-05.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-102=us-central1.clearing-shard-06.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-103=us-central1.clearing-shard-07.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-104=us-central1.clearing-shard-08.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-105=us-central1.clearing-shard-09.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-106=us-central1.clearing-shard-10.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-107=us-central1.clearing-shard-11.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-108=us-central1.clearing-shard-12.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-109=us-central1.clearing-shard-13.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-110=us-central1.clearing-shard-14.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-111=us-central1.clearing-shard-15.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-112=us-central1.clearing-shard-00.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-113=us-central1.clearing-shard-01.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-114=us-central1.clearing-shard-02.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-115=us-central1.clearing-shard-03.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-116=us-central1.clearing-shard-04.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-117=us-central1.clearing-shard-05.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-118=us-central1.clearing-shard-06.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-119=us-central1.clearing-shard-07.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-120=us-central1.clearing-shard-08.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-121=us-central1.clearing-shard-09.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-122=us-central1.clearing-shard-10.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-123=us-central1.clearing-shard-11.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-124=us-central1.clearing-shard-12.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-125=us-central1.clearing-shard-13.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-126=us-central1.clearing-shard-14.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-127=us-central1.clearing-shard-15.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-128=us-central1.clearing-shard-00.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-129=us-central1.clearing-shard-01.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-130=us-central1.clearing-shard-02.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-131=us-central1.clearing-shard-03.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-132=us-central1.clearing-shard-04.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-133=us-central1.clearing-shard-05.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-134=us-central1.clearing-shard-06.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-135=us-central1.clearing-shard-07.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-136=us-central1.clearing-shard-08.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-137=us-central1.clearing-shard-09.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-138=us-central1.clearing-shard-10.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-139=us-central1.clearing-shard-11.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-140=us-central1.clearing-shard-12.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-141=us-central1.clearing-shard-13.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-142=us-central1.clearing-shard-14.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-143=us-central1.clearing-shard-15.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-144=us-central1.clearing-shard-00.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-145=us-central1.clearing-shard-01.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-146=us-central1.clearing-shard-02.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-147=us-central1.clearing-shard-03.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-148=us-central1.clearing-shard-04.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-149=us-central1.clearing-shard-05.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-150=us-central1.clearing-shard-06.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-151=us-central1.clearing-shard-07.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-152=us-central1.clearing-shard-08.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-153=us-central1.clearing-shard-09.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-154=us-central1.clearing-shard-10.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-155=us-central1.clearing-shard-11.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-156=us-central1.clearing-shard-12.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-157=us-central1.clearing-shard-13.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-158=us-central1.clearing-shard-14.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-159=us-central1.clearing-shard-15.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-160=us-central1.clearing-shard-00.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-161=us-central1.clearing-shard-01.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-162=us-central1.clearing-shard-02.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-163=us-central1.clearing-shard-03.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-164=us-central1.clearing-shard-04.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-165=us-central1.clearing-shard-05.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-166=us-central1.clearing-shard-06.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-167=us-central1.clearing-shard-07.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-168=us-central1.clearing-shard-08.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-169=us-central1.clearing-shard-09.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-170=us-central1.clearing-shard-10.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-171=us-central1.clearing-shard-11.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-172=us-central1.clearing-shard-12.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-173=us-central1.clearing-shard-13.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-174=us-central1.clearing-shard-14.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-175=us-central1.clearing-shard-15.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-176=us-central1.clearing-shard-00.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-177=us-central1.clearing-shard-01.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-178=us-central1.clearing-shard-02.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-179=us-central1.clearing-shard-03.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
+    route-180=us-central1.clearing-shard-04.payments.internal:8443;weight=100;tier=primary;window=15m;codec=proto3;retry=exp500ms
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -109,15 +292,15 @@ spec:
             - sh
             - -c
             - |
-              echo "INFO boot-stage-01 initializing settlement coordinator configuration profile ledger-mode=${LEDGER_MODE} reconciliation-window=${RECONCILIATION_WINDOW} primary-region=${SETTLEMENT_REGION_PRIMARY} failover-region=${SETTLEMENT_REGION_FAILOVER} batch-max=${SETTLEMENT_BATCH_SIZE_MAX}"
-              echo "INFO boot-stage-02 verifying upstream payments connectivity endpoint=${PAYMENTS_ENDPOINT} grpc-keepalive=${SETTLEMENT_GRPC_KEEPALIVE_TIME} max-recv=${SETTLEMENT_GRPC_MAX_RECV_BYTES} http-idle=${SETTLEMENT_HTTP_IDLE_CONN_TIMEOUT}"
-              echo "INFO boot-stage-03 loading consistent-hash ledger partitions shards=${SETTLEMENT_LEDGER_PARTITION_COUNT} compaction=${SETTLEMENT_LEDGER_COMPACTION_POLICY} retention=${SETTLEMENT_CHECKPOINT_RETENTION} precision=${SETTLEMENT_CURRENCY_PRECISION}"
-              echo "INFO boot-stage-04 registering audit and deadletter streaming sinks audit-topic=${SETTLEMENT_AUDIT_STREAM_TOPIC} dlq-topic=${SETTLEMENT_DEADLETTER_TOPIC} schema-mode=${SETTLEMENT_SCHEMA_REGISTRY_MODE} cutoff-tz=${SETTLEMENT_CUTOFF_TIMEZONE}"
-              echo "INFO boot-stage-05 configuring backoff and traffic protection retry-base=${SETTLEMENT_RETRY_BACKOFF_BASE} retry-cap=${SETTLEMENT_RETRY_BACKOFF_CAP} circuit-breaker=${SETTLEMENT_CIRCUIT_BREAKER_THRESHOLD} rate-burst=${SETTLEMENT_RATE_LIMIT_BURST}"
-              echo "INFO boot-stage-06 attaching telemetry exporters metrics-namespace=${SETTLEMENT_METRICS_NAMESPACE} tracing-sampler=${SETTLEMENT_TRACING_SAMPLER} idempotency-ttl=${SETTLEMENT_IDEMPOTENCY_TTL} flush-interval=${SETTLEMENT_BATCH_FLUSH_INTERVAL}"
-              echo "INFO boot-stage-07 preflight clearinghouse calendar verification completed without warnings for active settlement batches across configured ledger partitions and failover windows"
-              echo "INFO boot-stage-08 hydrating local idempotency index snapshots and verifying deterministic serialization codecs prior to opening inbound settlement dispatch workers"
-              echo "INFO boot-stage-09 validating outbound confirmation webhook dispatcher settings from mounted ConfigMap before enabling settlement batch commits"
+              echo "INFO boot-stage-01 [clearinghouse-partition-checksum-verification-nominal-replication-quorum-healthy-serialization-schema-v2-active-batch-window-open-checkpoint-epoch-aligned-telemetry-pipeline-connected-backpressure-headroom-ok-settlement-coordinator-merkle-snapshot-verified-idempotency-ring-synchronized-deadletter-replay-cursor-primed-outbound-dispatcher-queue-depth-zero-graceful-drain-handler-armed-schema-compatibility-strict-clearing-window-validated-audit-stream-healthy-metrics-exporter-ready-trace-context-propagated-stage01] initializing settlement coordinator configuration profile ledger-mode=${LEDGER_MODE} reconciliation-window=${RECONCILIATION_WINDOW} primary-region=${SETTLEMENT_REGION_PRIMARY} failover-region=${SETTLEMENT_REGION_FAILOVER} batch-max=${SETTLEMENT_BATCH_SIZE_MAX}"
+              echo "INFO boot-stage-02 [clearinghouse-partition-checksum-verification-nominal-replication-quorum-healthy-serialization-schema-v2-active-batch-window-open-checkpoint-epoch-aligned-telemetry-pipeline-connected-backpressure-headroom-ok-settlement-coordinator-merkle-snapshot-verified-idempotency-ring-synchronized-deadletter-replay-cursor-primed-outbound-dispatcher-queue-depth-zero-graceful-drain-handler-armed-schema-compatibility-strict-clearing-window-validated-audit-stream-healthy-metrics-exporter-ready-trace-context-propagated-stage02] verifying upstream payments connectivity endpoint=${PAYMENTS_ENDPOINT} grpc-keepalive=${SETTLEMENT_GRPC_KEEPALIVE_TIME} max-recv=${SETTLEMENT_GRPC_MAX_RECV_BYTES} http-idle=${SETTLEMENT_HTTP_IDLE_CONN_TIMEOUT}"
+              echo "INFO boot-stage-03 [clearinghouse-partition-checksum-verification-nominal-replication-quorum-healthy-serialization-schema-v2-active-batch-window-open-checkpoint-epoch-aligned-telemetry-pipeline-connected-backpressure-headroom-ok-settlement-coordinator-merkle-snapshot-verified-idempotency-ring-synchronized-deadletter-replay-cursor-primed-outbound-dispatcher-queue-depth-zero-graceful-drain-handler-armed-schema-compatibility-strict-clearing-window-validated-audit-stream-healthy-metrics-exporter-ready-trace-context-propagated-stage03] loading consistent-hash ledger partitions shards=${SETTLEMENT_LEDGER_PARTITION_COUNT} compaction=${SETTLEMENT_LEDGER_COMPACTION_POLICY} retention=${SETTLEMENT_CHECKPOINT_RETENTION} precision=${SETTLEMENT_CURRENCY_PRECISION}"
+              echo "INFO boot-stage-04 [clearinghouse-partition-checksum-verification-nominal-replication-quorum-healthy-serialization-schema-v2-active-batch-window-open-checkpoint-epoch-aligned-telemetry-pipeline-connected-backpressure-headroom-ok-settlement-coordinator-merkle-snapshot-verified-idempotency-ring-synchronized-deadletter-replay-cursor-primed-outbound-dispatcher-queue-depth-zero-graceful-drain-handler-armed-schema-compatibility-strict-clearing-window-validated-audit-stream-healthy-metrics-exporter-ready-trace-context-propagated-stage04] registering audit and deadletter streaming sinks audit-topic=${SETTLEMENT_AUDIT_STREAM_TOPIC} dlq-topic=${SETTLEMENT_DEADLETTER_TOPIC} schema-mode=${SETTLEMENT_SCHEMA_REGISTRY_MODE} cutoff-tz=${SETTLEMENT_CUTOFF_TIMEZONE}"
+              echo "INFO boot-stage-05 [clearinghouse-partition-checksum-verification-nominal-replication-quorum-healthy-serialization-schema-v2-active-batch-window-open-checkpoint-epoch-aligned-telemetry-pipeline-connected-backpressure-headroom-ok-settlement-coordinator-merkle-snapshot-verified-idempotency-ring-synchronized-deadletter-replay-cursor-primed-outbound-dispatcher-queue-depth-zero-graceful-drain-handler-armed-schema-compatibility-strict-clearing-window-validated-audit-stream-healthy-metrics-exporter-ready-trace-context-propagated-stage05] configuring backoff and traffic protection retry-base=${SETTLEMENT_RETRY_BACKOFF_BASE} retry-cap=${SETTLEMENT_RETRY_BACKOFF_CAP} circuit-breaker=${SETTLEMENT_CIRCUIT_BREAKER_THRESHOLD} rate-burst=${SETTLEMENT_RATE_LIMIT_BURST}"
+              echo "INFO boot-stage-06 [clearinghouse-partition-checksum-verification-nominal-replication-quorum-healthy-serialization-schema-v2-active-batch-window-open-checkpoint-epoch-aligned-telemetry-pipeline-connected-backpressure-headroom-ok-settlement-coordinator-merkle-snapshot-verified-idempotency-ring-synchronized-deadletter-replay-cursor-primed-outbound-dispatcher-queue-depth-zero-graceful-drain-handler-armed-schema-compatibility-strict-clearing-window-validated-audit-stream-healthy-metrics-exporter-ready-trace-context-propagated-stage06] attaching telemetry exporters metrics-namespace=${SETTLEMENT_METRICS_NAMESPACE} tracing-sampler=${SETTLEMENT_TRACING_SAMPLER} idempotency-ttl=${SETTLEMENT_IDEMPOTENCY_TTL} flush-interval=${SETTLEMENT_BATCH_FLUSH_INTERVAL}"
+              echo "INFO boot-stage-07 [clearinghouse-partition-checksum-verification-nominal-replication-quorum-healthy-serialization-schema-v2-active-batch-window-open-checkpoint-epoch-aligned-telemetry-pipeline-connected-backpressure-headroom-ok-settlement-coordinator-merkle-snapshot-verified-idempotency-ring-synchronized-deadletter-replay-cursor-primed-outbound-dispatcher-queue-depth-zero-graceful-drain-handler-armed-schema-compatibility-strict-clearing-window-validated-audit-stream-healthy-metrics-exporter-ready-trace-context-propagated-stage07] preflight clearinghouse calendar verification completed without warnings for active settlement batches across configured ledger partitions and failover windows"
+              echo "INFO boot-stage-08 [clearinghouse-partition-checksum-verification-nominal-replication-quorum-healthy-serialization-schema-v2-active-batch-window-open-checkpoint-epoch-aligned-telemetry-pipeline-connected-backpressure-headroom-ok-settlement-coordinator-merkle-snapshot-verified-idempotency-ring-synchronized-deadletter-replay-cursor-primed-outbound-dispatcher-queue-depth-zero-graceful-drain-handler-armed-schema-compatibility-strict-clearing-window-validated-audit-stream-healthy-metrics-exporter-ready-trace-context-propagated-stage08] hydrating local idempotency index snapshots and verifying deterministic serialization codecs prior to opening inbound settlement dispatch workers"
+              echo "INFO boot-stage-09 [clearinghouse-partition-checksum-verification-nominal-replication-quorum-healthy-serialization-schema-v2-active-batch-window-open-checkpoint-epoch-aligned-telemetry-pipeline-connected-backpressure-headroom-ok-settlement-coordinator-merkle-snapshot-verified-idempotency-ring-synchronized-deadletter-replay-cursor-primed-outbound-dispatcher-queue-depth-zero-graceful-drain-handler-armed-schema-compatibility-strict-clearing-window-validated-audit-stream-healthy-metrics-exporter-ready-trace-context-propagated-stage09] validating outbound confirmation webhook dispatcher settings from mounted ConfigMap before enabling settlement batch commits"
               if [ -z "$SETTLEMENT_WEBHOOK_URL" ]; then
                 echo "FATAL: SETTLEMENT_WEBHOOK_URL is not set in ConfigMap {{.Name}}-config; cannot dispatch settlement confirmations" >&2
                 exit 1

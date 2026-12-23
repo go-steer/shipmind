@@ -8,6 +8,23 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ## [Unreleased]
 
+### Changed
+
+- Refreshed the platform BOM in `versions.yaml` and re-vendored manifests:
+  `core-agent` -> `v3.3.1` (`0aa9ea47`), `k8s-lookout` -> `v0.49.0` (migrating
+  vendored RBAC manifests to `deploy/base/` with `configmaps` `get` and
+  `limitranges` `list`), `switchboard` -> `v0.11.1`, `leeway` -> `v0.1.10`,
+  and `substrate-scope` -> `7527a5a8`.
+- Tuned agent recipes and `lookout-ax` for `core-agent` `v3.3.1` and
+  `k8s-lookout` `v0.49.0`: paired `attach.max_inject_bytes: 131072` with
+  `--inject-max-bytes=65536` and `--enrich-cap=32768` (resizing
+  `e2e/scenarios/triage-overflow` for the 32 KiB cap), allowlisted
+  `k8s_explain_fields` across all three recipes (9/10 `lookout` tools), added
+  `safety.progress_guard` and `agent.max_daily_cost_usd`, enabled `app-logs`
+  in `lookout-ax`'s `--sources`, and passed `fleet:` entries through to
+  `LEEWAY_CLUSTERS_FROM` now that `leeway` `v0.1.10` supports fleet discovery
+  natively.
+
 ### Security
 
 - Bumped Go to 1.26.12 and `golang.org/x/net` to v0.64.0 (with the `x/crypto`,

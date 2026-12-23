@@ -44,8 +44,8 @@ resources:
   - ../../vendor/switchboard/deploy/components/durable-state/pvc
 images:
   - name: ghcr.io/go-steer/switchboard
-    newTag: 0.11.0
-    digest: sha256:7208f02d1810d2cec05456a0a72779db36c18e913ec8e0d2ebc2e1d592e3c2bc
+    newTag: 0.11.1
+    digest: sha256:b5d8019c25d0db166974b1160e9936df35262c86bb297901366e8c8c41b8bc1c
 patches:
   - path: deployment.yaml
     target:

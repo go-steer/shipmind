@@ -150,10 +150,10 @@ spec:
 {{- end }}
 {{- if .LeewayScope }}
     # Live cluster discovery scope for leeway mcp (#104, #127): comma-separated
-    # <project> or <project>/<location>. Both fleet: (unsupported in leeway
-    # v0.1.9) and explicit path: entries (to preserve leeway's ambient
-    # multi-cluster refusal guard) are omitted; gke-chat passes full cluster
-    # paths discovered via lookout_k8s_list_clusters to leeway_report.
+    # <project>, <project>/<location>, or fleet:<host> (leeway v0.1.10+).
+    # Explicit path: entries are still omitted to preserve leeway's ambient
+    # multi-cluster refusal guard; gke-chat passes full cluster paths directly
+    # to leeway_report.
     - name: LEEWAY_CLUSTERS_FROM
       value: {{ printf "%q" .LeewayScope }}
 {{- end }}

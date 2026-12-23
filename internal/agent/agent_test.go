@@ -701,6 +701,7 @@ func TestCoreAgentImage(t *testing.T) {
 		"mcp:lookout_k8s_list_resources*",
 		"mcp:lookout_k8s_state_edges*",
 		"mcp:lookout_k8s_triage_delta*",
+		"mcp:lookout_k8s_explain_fields*",
 		"skill:list_skills*",
 		"skill:load_skill*",
 		"skill:load_skill_resource*",
@@ -1110,10 +1111,10 @@ func TestPostureBundleAndImageChecks(t *testing.T) {
 		"/usr/local/bin/leeway version",
 		"COPY --from=leeway /out/leeway /usr/local/bin/leeway",
 		"lookout $(jq -r '.servers.lookout.args | join(\" \")' /in/gke-triage-f/.agents/mcp.json) --list-tools",
-		"grep -q '^8 tools ' /tmp/lookout-triage-tools",
+		"grep -q '^9 tools ' /tmp/lookout-triage-tools",
 		"if grep -q '^k8s_scan ' /tmp/lookout-triage-tools; then",
 		"lookout $(jq -r '.servers.lookout.args | join(\" \")' /in/gke-chat/.agents/mcp.json) --list-tools",
-		"grep -q '^9 tools ' /tmp/lookout-chat-tools",
+		"grep -q '^10 tools ' /tmp/lookout-chat-tools",
 		"if grep -q '^k8s_scan ' /tmp/lookout-chat-tools; then",
 		"leeway $(jq -r '.servers.leeway.args | join(\" \")' /in/gke-chat/.agents/mcp.json)",
 		"gcr.io/distroless/static-debian12:nonroot@",
@@ -1311,6 +1312,7 @@ func TestPostureBundleAndImageChecks(t *testing.T) {
 		"mcp:lookout_k8s_list_resources*",
 		"mcp:lookout_k8s_state_edges*",
 		"mcp:lookout_k8s_triage_delta*",
+		"mcp:lookout_k8s_explain_fields*",
 		"mcp:leeway_report*",
 		"skill:list_skills*",
 		"skill:load_skill*",
@@ -1443,7 +1445,7 @@ func TestLiveClusterScopeAndEgress(t *testing.T) {
 	}
 
 	// 3. Broad fleet-only scope without regions expands to all GCPRegions + gkehub.googleapis.com,
-	//    sets LOOKOUT_CLUSTERS_FROM="fleet:<host>" and omits LEEWAY_CLUSTERS_FROM (unsupported in leeway v0.1.9).
+	//    sets both LOOKOUT_CLUSTERS_FROM and LEEWAY_CLUSTERS_FROM to "fleet:<host>" (leeway v0.1.10+).
 	e = core()
 	e.Agent.Clusters = env.Clusters{
 		Home:  "projects/example-project/locations/us-central1/clusters/demo",
@@ -1463,8 +1465,8 @@ func TestLiveClusterScopeAndEgress(t *testing.T) {
 	if chatEnvs["LOOKOUT_CLUSTERS_FROM"] != "fleet:fleet-host-prod" {
 		t.Errorf("fleet LOOKOUT_CLUSTERS_FROM = %q", chatEnvs["LOOKOUT_CLUSTERS_FROM"])
 	}
-	if _, hasLeeway := chatEnvs["LEEWAY_CLUSTERS_FROM"]; hasLeeway {
-		t.Errorf("fleet-only chat task must omit LEEWAY_CLUSTERS_FROM, got %q", chatEnvs["LEEWAY_CLUSTERS_FROM"])
+	if chatEnvs["LEEWAY_CLUSTERS_FROM"] != "fleet:fleet-host-prod" {
+		t.Errorf("fleet LEEWAY_CLUSTERS_FROM = %q, want %q", chatEnvs["LEEWAY_CLUSTERS_FROM"], "fleet:fleet-host-prod")
 	}
 
 	// 4. AuditTask honors audits.scope override instead of agent.clusters.scope.
@@ -1722,6 +1724,7 @@ func TestWatchboardRecipeAndTask(t *testing.T) {
 		"mcp:lookout_k8s_list_resources*",
 		"mcp:lookout_k8s_state_edges*",
 		"mcp:lookout_k8s_triage_delta*",
+		"mcp:lookout_k8s_explain_fields*",
 		"skill:list_skills*",
 		"skill:load_skill*",
 		"skill:load_skill_resource*",
@@ -1729,8 +1732,8 @@ func TestWatchboardRecipeAndTask(t *testing.T) {
 	if !slices.Equal(wbCfg.Permissions.Allow, wantAllow) {
 		t.Errorf("gke-watchboard permissions.allow = %q, want %q", wbCfg.Permissions.Allow, wantAllow)
 	}
-	if len(wbCfg.Tools.Policies) != 8 {
-		t.Errorf("gke-watchboard tools.policies count = %d, want 8", len(wbCfg.Tools.Policies))
+	if len(wbCfg.Tools.Policies) != 9 {
+		t.Errorf("gke-watchboard tools.policies count = %d, want 9", len(wbCfg.Tools.Policies))
 	}
 	for _, p := range wbCfg.Tools.Policies {
 		if p.Mutating {
@@ -1809,7 +1812,7 @@ func TestWatchboardRecipeAndTask(t *testing.T) {
 		"cp -a /in/gke-watchboard/.agents/. /out/gke-watchboard/.agents/",
 		"cp -a /lookout-skills/playbooks/. /out/gke-watchboard/.agents/skills/k8s-triage/references/playbooks/",
 		"test -f /out/gke-watchboard/.agents/skills/k8s-triage/references/playbooks/hpa-thrash.md",
-		"grep -q '^8 tools ' /tmp/watchboard-lookout-tools",
+		"grep -q '^9 tools ' /tmp/watchboard-lookout-tools",
 		`boot_wb "gke-watchboard" "/out/gke-watchboard/.agents/config.json" ""`,
 		`boot_wb "gke-watchboard-alert" "/tmp/aug-gke-watchboard.json" "--agents-dir=/out/gke-watchboard/.agents"`,
 		"skills: 1 loaded — k8s-triage",
@@ -1817,6 +1820,73 @@ func TestWatchboardRecipeAndTask(t *testing.T) {
 	} {
 		if !strings.Contains(df, want) {
 			t.Errorf("images/agent/Dockerfile lacks %q", want)
+		}
+	}
+}
+
+func TestRecipeV331ConfigTuning(t *testing.T) {
+	for _, bundle := range []string{IncidentBundle, WatchboardBundle, ChatBundle} {
+		cfgPath := filepath.Join(root, "agents/sre-triage", bundle, ".agents", "config.json")
+		raw, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatalf("%s: %v", bundle, err)
+		}
+		var cfg struct {
+			Agent struct {
+				MaxDailyCostUSD float64 `json:"max_daily_cost_usd"`
+			} `json:"agent"`
+			Attach struct {
+				MaxInjectBytes int64 `json:"max_inject_bytes"`
+			} `json:"attach"`
+			Permissions struct {
+				Allow []string `json:"allow"`
+			} `json:"permissions"`
+			Safety struct {
+				ProgressGuard *struct {
+					WarnCostUSD *float64 `json:"warn_cost_usd"`
+					MaxCostUSD  *float64 `json:"max_cost_usd"`
+					MinTurns    *int     `json:"min_turns"`
+				} `json:"progress_guard"`
+			} `json:"safety"`
+			Tools struct {
+				Policies []struct {
+					Name     string `json:"name"`
+					Mutating bool   `json:"mutating"`
+				} `json:"policies"`
+			} `json:"tools"`
+		}
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			t.Fatalf("%s: %v", bundle, err)
+		}
+		// Must leave headroom above lookout's --inject-max-bytes=65536 and
+		// stay at or below core-agent v3.3.1's 131072-byte ceiling.
+		if cfg.Attach.MaxInjectBytes != 131072 {
+			t.Errorf("%s attach.max_inject_bytes = %d, want 131072", bundle, cfg.Attach.MaxInjectBytes)
+		}
+		if cfg.Agent.MaxDailyCostUSD <= 0 {
+			t.Errorf("%s agent.max_daily_cost_usd = %v, want > 0", bundle, cfg.Agent.MaxDailyCostUSD)
+		}
+		pg := cfg.Safety.ProgressGuard
+		if pg == nil || pg.WarnCostUSD == nil || pg.MaxCostUSD == nil || pg.MinTurns == nil {
+			t.Fatalf("%s safety.progress_guard incomplete: %+v", bundle, pg)
+		}
+		if *pg.WarnCostUSD <= 0 || *pg.MaxCostUSD <= *pg.WarnCostUSD || *pg.MinTurns <= 0 {
+			t.Errorf("%s safety.progress_guard invalid thresholds: warn=%v max=%v min_turns=%d", bundle, *pg.WarnCostUSD, *pg.MaxCostUSD, *pg.MinTurns)
+		}
+		if !slices.Contains(cfg.Permissions.Allow, "mcp:lookout_k8s_explain_fields*") {
+			t.Errorf("%s permissions.allow missing mcp:lookout_k8s_explain_fields*", bundle)
+		}
+		foundExplain := false
+		for _, p := range cfg.Tools.Policies {
+			if p.Name == "k8s_explain_fields" {
+				foundExplain = true
+				if p.Mutating {
+					t.Errorf("%s tools.policies k8s_explain_fields must be mutating=false", bundle)
+				}
+			}
+		}
+		if !foundExplain {
+			t.Errorf("%s tools.policies missing k8s_explain_fields", bundle)
 		}
 	}
 }
