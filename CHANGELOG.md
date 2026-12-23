@@ -10,6 +10,20 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ### Changed
 
+- Pinned Agent Substrate `v1.1.0` (all 10 upstream
+  `ghcr.io/agent-substrate/substrate/*` digests, `envoy` `v1.40.0`, and
+  unchanged `postgres:18-alpine`) in `versions.yaml` and
+  `deploy/profiles/substrate/workers/workerpool.yaml` (`ateworker-gvisor`),
+  moved `ax` and `ax-runner` to `mastersingh24/ax` `eb07b91110` (built
+  against `go.ate.dev/substrate v1.1.0`) with the published `ax-server`
+  digest in `versions.yaml` and `deploy/profiles/substrate/ax/kustomization.yaml`,
+  and re-vendored `deploy/vendor/ax/`. Audited `v1.1.0` breaking changes
+  (`#4364` WorkerPool NetworkPolicy, `#4210` `credential_uri` validation with
+  new `TestTaskCredentialURIsSubstrateV11` coverage, `#4467` `gvisor-default`
+  `v7 -> v9` files-only resume over `core-agent` `v3.3.1` local eventlog, and
+  `#3735` `UpdateActor` tag 11 rolling-upgrade note) and documented the
+  cutover and `mastersingh24/ax` vs `google/ax` `v0.4.0` evaluation in
+  `docs/decisions.md`.
 - Refreshed the platform BOM in `versions.yaml` and re-vendored manifests:
   `core-agent` -> `v3.3.1` (`0aa9ea47`), `k8s-lookout` -> `v0.49.0` (migrating
   vendored RBAC manifests to `deploy/base/` with `configmaps` `get` and

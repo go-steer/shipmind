@@ -133,8 +133,8 @@ func (e *Env) checkVCS(idleSuspend time.Duration, fail func(string, ...any)) {
 	if vcs.IncidentAutoPR && idleSuspend < 5*time.Minute {
 		fail("agent.idleSuspendAfter %q: want at least 5m when agent.vcs.incidentAutoPR is true (incident turns run up to 240s)", a.IdleSuspendAfter)
 	}
-	if !dnsLabel.MatchString(vcs.Secret) {
-		fail("agent.vcs.secret %q: want a Secret name in ate-credentials", vcs.Secret)
+	if len(vcs.Secret) > 63 || !dnsLabel.MatchString(vcs.Secret) {
+		fail("agent.vcs.secret %q: want a Secret name in ate-credentials (DNS label, at most 63 characters)", vcs.Secret)
 	}
 	if len(vcs.Repositories) == 0 {
 		fail("agent.vcs.repositories: want at least one repository")
