@@ -33,4 +33,4 @@ patches:
         value: substrate-scope
       - op: replace
         path: /spec/template/spec/containers/0/image
-        value: ghcr.io/go-steer/shipmind/substrate-scope:7527a5a803048b8f5546dc62ad16176a362312e8@sha256:dacbb46943663d9917d1b9384a83b12f3410c2f40bc4fd44f818c1ab55786866
+        value: ghcr.io/go-steer/shipmind/substrate-scope:dadc7224fd9dcdc570e20462043e4131afd4367b@sha256:2856cb8ef8308fbdda22b0c4a674aec38c575d27ea0f2fa7ac3c2997460becd5
