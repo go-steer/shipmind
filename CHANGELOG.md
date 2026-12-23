@@ -10,6 +10,14 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ### Changed
 
+- Pinned rebuilt `agent` (`f81bc0b@sha256:2616bb01`: `core-agent` `v3.3.1`,
+  `ax-runner` at `mastersingh24/ax` `eb07b91110` on Substrate `v1.1.0`,
+  `k8s-lookout` `v0.49.0`, `leeway` `v0.1.10`, and tuned `gke-triage-f`,
+  `gke-chat`, and `gke-watchboard` recipes) and `e2e-runner`
+  (`f81bc0b@sha256:71887d58`: `ax` CLI at `eb07b91110`, static `lookout`
+  `v0.49.0` and `leeway` `v0.1.10` with native `fleet:` discovery, Go
+  1.26.12 / `x/net` `v0.64.0`, and resized `triage-overflow` scenario) in
+  `versions.yaml` and `deploy/` (#169, #170, #171, #172).
 - Pinned Agent Substrate `v1.1.0` (all 10 upstream
   `ghcr.io/agent-substrate/substrate/*` digests, `envoy` `v1.40.0`, and
   unchanged `postgres:18-alpine`) in `versions.yaml` and
