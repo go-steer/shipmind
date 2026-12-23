@@ -10,6 +10,10 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ### Changed
 
+- Pinned `substrate-scope` to `dadc7224` (`@sha256:2856cb8e`), bumping its
+  vendored `mast-web` SPA from `v0.5.0-6-ga000c8f` to `v0.8.0` for
+  `core-agent` `v3.3.1` attach protocol `v1.21`–`v1.22` compatibility
+  (`go-steer/substrate-scope#28`).
 - Pinned rebuilt `agent` (`f81bc0b@sha256:2616bb01`: `core-agent` `v3.3.1`,
   `ax-runner` at `mastersingh24/ax` `eb07b91110` on Substrate `v1.1.0`,
   `k8s-lookout` `v0.49.0`, `leeway` `v0.1.10`, and tuned `gke-triage-f`,
