@@ -102,7 +102,7 @@ func (f *fakeCluster) Diff(_ context.Context, m []byte) ([]string, error) {
 }
 
 func (f *fakeCluster) Namespaces(context.Context) ([]string, error) {
-	all := []string{"ns", "lookout-ax", "default", "ax-system", "switchboard", "shipmind-audits"}
+	all := []string{"ns", "lookout-ax", "default", "ax-system", "switchboard", "shipmind-audits", "substrate-scope"}
 	var have []string
 	for _, n := range all {
 		if !contains(f.missingNS, n) {
@@ -1750,5 +1750,267 @@ func TestWatchboardSecretLifecycle(t *testing.T) {
 		"watchboard-task.yaml": []byte("spec: [\n"),
 	}, goodWB, goodWB, tok); !strings.Contains(d, "task.yaml:") || !strings.Contains(d, "watchboard-task.yaml:") {
 		t.Errorf("compareAgentSecret malformed YAML detail = %q", d)
+	}
+}
+
+// substrate-scope's attach token Secret: mirrors lookout-ax/agent-tokens
+// key "attach" into substrate-scope/substrate-scope-attach key "token"
+// whenever the render deploys substrate-scope, without rotating
+// agent-tokens (#177).
+func TestScopeAttachSecret(t *testing.T) {
+	ctx := context.Background()
+	objs, err := render.Build("testdata/scope")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopePlan := func() *Plan {
+		p := plan(t)
+		p.Objects = objs
+		return p
+	}
+	secretYAML := func(applied []string, name string) string {
+		for _, m := range applied {
+			if strings.Contains(m, "name: "+name+"\n") {
+				return m
+			}
+		}
+		return ""
+	}
+	dataField := func(manifest, key string) string {
+		prefix := "  " + key + ": "
+		for _, line := range strings.Split(manifest, "\n") {
+			if strings.HasPrefix(line, prefix) {
+				return strings.TrimPrefix(line, prefix)
+			}
+		}
+		return ""
+	}
+
+	// 1. Fresh cluster bootstrap: no agent-tokens and no substrate-scope-attach.
+	// Status reports both missing; Up generates agent-tokens once and mirrors
+	// the exact same attach token into substrate-scope/substrate-scope-attach.
+	fresh := &fakeCluster{secrets: map[string]map[string][]byte{}}
+	r, err := Status(ctx, scopePlan(), fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMissing := false
+	for _, ch := range r.Changes {
+		wantMissing = wantMissing || (ch.What == "secret substrate-scope/substrate-scope-attach" && ch.Detail == "missing against agent-tokens")
+	}
+	if !wantMissing {
+		t.Fatalf("fresh Status changes = %+v, want missing substrate-scope-attach", r.Changes)
+	}
+	if err := Up(ctx, scopePlan(), fresh, UpOptions{}); err != nil {
+		t.Fatalf("fresh Up: %v", err)
+	}
+	tokensManifest := secretYAML(fresh.applied, TokensSecret)
+	scopeManifest := secretYAML(fresh.applied, ScopeAttachSecret)
+	if tokensManifest == "" || scopeManifest == "" {
+		t.Fatalf("fresh Up applied = %v, want both agent-tokens and substrate-scope-attach", fresh.applied)
+	}
+	gotAttach := dataField(tokensManifest, "attach")
+	gotScopeTok := dataField(scopeManifest, "token")
+	if gotAttach == "" || gotAttach != gotScopeTok {
+		t.Errorf("fresh Up mirrored token = %q, want %q", gotScopeTok, gotAttach)
+	}
+
+	// 2. Existing cluster with agent-tokens but missing substrate-scope-attach:
+	// Status detects missing Secret; Up mirrors tok.Attach without touching or
+	// rotating agent-tokens.
+	c := inSync(t)
+	r, err = Status(ctx, scopePlan(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Changes) != 1 || r.Changes[0].What != "secret substrate-scope/substrate-scope-attach" || r.Changes[0].Detail != "missing against agent-tokens" {
+		t.Fatalf("existing cluster Status = %+v", r.Changes)
+	}
+	if err := Up(ctx, scopePlan(), c, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if contains(c.ops, "secret "+TokensSecret) {
+		t.Errorf("Up rotated agent-tokens: ops = %v", c.ops)
+	}
+	scopeManifest = secretYAML(c.applied, ScopeAttachSecret)
+	wantB64 := base64.StdEncoding.EncodeToString([]byte(tok.Attach))
+	if got := dataField(scopeManifest, "token"); got != wantB64 {
+		t.Errorf("Up mirrored token = %q, want %q:\n%s", got, wantB64, scopeManifest)
+	}
+
+	// 3. In sync: Status reports 0 changes, Up writes neither Secret.
+	c = inSync(t)
+	c.secrets[ScopeNamespace+"/"+ScopeAttachSecret] = map[string][]byte{"token": []byte(tok.Attach)}
+	if r, err := Status(ctx, scopePlan(), c); err != nil || len(r.Changes) != 0 {
+		t.Errorf("in sync Status = %+v, %v", r, err)
+	}
+	if err := Up(ctx, scopePlan(), c, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if contains(c.ops, "secret "+TokensSecret) || contains(c.ops, "secret "+ScopeAttachSecret) {
+		t.Errorf("in sync Up wrote secrets: ops = %v", c.ops)
+	}
+
+	// 4. Drift detection: wrong token value or stray key is reported without
+	// ever printing the secret value; Up repairs it without rotating agent-tokens.
+	c = inSync(t)
+	staleVal := strings.Repeat("c", 32)
+	c.secrets[ScopeNamespace+"/"+ScopeAttachSecret] = map[string][]byte{
+		"token": []byte(staleVal),
+		"stray": []byte("extra"),
+	}
+	r, err = Status(ctx, scopePlan(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Changes) != 1 || r.Changes[0].What != "secret substrate-scope/substrate-scope-attach" ||
+		r.Changes[0].Detail != "differs (keys token, stray) against agent-tokens" {
+		t.Fatalf("drift Status = %+v", r.Changes)
+	}
+	if strings.Contains(fmt.Sprint(r), staleVal) || strings.Contains(fmt.Sprint(r), tok.Attach) {
+		t.Errorf("Status leaked secret value: %+v", r)
+	}
+	if err := Up(ctx, scopePlan(), c, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if contains(c.ops, "secret "+TokensSecret) {
+		t.Errorf("drift repair rotated agent-tokens: ops = %v", c.ops)
+	}
+	scopeManifest = secretYAML(c.applied, ScopeAttachSecret)
+	if got := dataField(scopeManifest, "token"); got != wantB64 || strings.Contains(scopeManifest, "stray:") {
+		t.Errorf("drift repair manifest = %s", scopeManifest)
+	}
+
+	// 5. Stale reader & restart-on-change: when substrate-scope started before
+	// substrate-scope-attach was written, Status reports it stale and Up
+	// restarts Deployment/substrate-scope/substrate-scope and waits for rollout.
+	c = inSync(t)
+	now := time.Now()
+	c.objectTimes = map[string]time.Time{"secret/" + ScopeNamespace + "/" + ScopeAttachSecret: now}
+	c.podStarts = []time.Time{now.Add(-time.Hour)}
+	c.secrets[ScopeNamespace+"/"+ScopeAttachSecret] = map[string][]byte{"token": []byte(tok.Attach)}
+	r, err = Status(ctx, scopePlan(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Changes) != 1 || r.Changes[0].What != "deployment substrate-scope/substrate-scope" ||
+		!strings.Contains(r.Changes[0].Detail, "its attach token") {
+		t.Fatalf("stale reader Status = %+v", r.Changes)
+	}
+	// Simulate missing Secret + running older pod: Up writes Secret and restarts.
+	delete(c.secrets, ScopeNamespace+"/"+ScopeAttachSecret)
+	if err := Up(ctx, scopePlan(), c, UpOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ops := strings.Join(c.ops, ", ")
+	if contains(c.ops, "secret "+TokensSecret) ||
+		!strings.Contains(ops, "secret "+ScopeAttachSecret) ||
+		!strings.Contains(ops, "restart substrate-scope/substrate-scope") ||
+		!strings.Contains(ops, "rollout substrate-scope/substrate-scope") {
+		t.Errorf("restart-on-change ops = %v", c.ops)
+	}
+
+	// 6. Dry run: existing namespace validates server-side with zero writes;
+	// new namespace logs pending namespace without server-side validation.
+	c = inSync(t)
+	var log []string
+	if err := Up(ctx, scopePlan(), c, UpOptions{DryRun: true, Log: func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) }}); err != nil {
+		t.Fatalf("DryRun existing ns: %v", err)
+	}
+	if c.dryRuns == 0 || len(c.applied) != 0 || contains(c.ops, "restart substrate-scope/substrate-scope") {
+		t.Errorf("DryRun existing ns: dryRuns=%d applied=%d ops=%v", c.dryRuns, len(c.applied), c.ops)
+	}
+	if !strings.Contains(strings.Join(log, "\n"), "deployment substrate-scope/substrate-scope would be restarted if it then runs on an older attach token (dry run)") {
+		t.Errorf("DryRun existing ns log missing restart note: %v", log)
+	}
+
+	c = inSync(t)
+	c.missingNS = []string{ScopeNamespace}
+	log = nil
+	if err := Up(ctx, scopePlan(), c, UpOptions{DryRun: true, Log: func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) }}); err != nil {
+		t.Fatalf("DryRun new ns: %v", err)
+	}
+	if len(c.applied) != 0 {
+		t.Errorf("DryRun new ns wrote objects: %v", c.applied)
+	}
+	if !strings.Contains(strings.Join(log, "\n"), "secret substrate-scope/substrate-scope-attach would be written (missing against agent-tokens), in namespace substrate-scope, which the run creates") {
+		t.Errorf("DryRun new ns log = %v", log)
+	}
+
+	// 7. Fresh cluster (!haveTokens) where substrate-scope-attach already exists:
+	// Status flags token mismatch without leaking the pre-existing value.
+	preExisting := &fakeCluster{
+		secrets: map[string]map[string][]byte{
+			ScopeNamespace + "/" + ScopeAttachSecret: {"token": []byte("pre-existing-secret-val")},
+		},
+	}
+	r, err = Status(ctx, scopePlan(), preExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDiff := false
+	for _, ch := range r.Changes {
+		wantDiff = wantDiff || (ch.What == "secret substrate-scope/substrate-scope-attach" && ch.Detail == "differs (keys token) against agent-tokens")
+	}
+	if !wantDiff {
+		t.Fatalf("fresh with pre-existing scope Secret Status = %+v", r.Changes)
+	}
+	if strings.Contains(fmt.Sprint(r), "pre-existing-secret-val") {
+		t.Errorf("Status leaked pre-existing secret value: %+v", r)
+	}
+
+	// 8. Secret read error on substrate-scope/substrate-scope-attach fails
+	// Status and Up before any writes, wrapping the Secret name.
+	errC := &failScopeSecretCluster{fakeCluster: inSync(t)}
+	if _, err := Status(ctx, scopePlan(), errC); err == nil || !strings.Contains(err.Error(), "secret substrate-scope/substrate-scope-attach:") {
+		t.Errorf("Status secret read error = %v, want wrapped scope Secret error", err)
+	}
+	if err := Up(ctx, scopePlan(), errC, UpOptions{}); err == nil || !strings.Contains(err.Error(), "secret substrate-scope/substrate-scope-attach:") || len(writes(errC.ops)) != 0 {
+		t.Errorf("Up secret read error = %v, writes = %v", err, writes(errC.ops))
+	}
+
+	// 9. Without substrate-scope Deployment in the render: no Secret check or write.
+	c = inSync(t)
+	if r, err := Status(ctx, plan(t), c); err != nil || len(r.Changes) != 0 {
+		t.Errorf("no substrate-scope Status = %+v, %v", r, err)
+	}
+	if err := Up(ctx, plan(t), c, UpOptions{}); err != nil || contains(c.ops, "secret "+ScopeAttachSecret) {
+		t.Errorf("no substrate-scope Up: err=%v ops=%v", err, c.ops)
+	}
+}
+
+type failScopeSecretCluster struct{ *fakeCluster }
+
+func (f *failScopeSecretCluster) Secret(ctx context.Context, ns, name string) (map[string][]byte, bool, error) {
+	if ns == ScopeNamespace && name == ScopeAttachSecret {
+		return nil, false, errors.New("boom")
+	}
+	return f.fakeCluster.Secret(ctx, ns, name)
+}
+
+// The substrate-scope Deployment in deploy/profiles/substrate/scope and what
+// up mirrors agree on namespace, Deployment name, Secret name, key and mount.
+func TestScopeAttachWiring(t *testing.T) {
+	objs, err := render.Build(root + "/deploy/profiles/substrate/scope")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, ok := objs.Find("Deployment", ScopeNamespace, Scope)
+	if !ok {
+		t.Fatal("no substrate-scope Deployment")
+	}
+	y, err := d.String()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"secretName: " + ScopeAttachSecret,
+		"optional: true",
+		"mountPath: /run/attach",
+		"--attach-token-file=/run/attach/token",
+	} {
+		if !strings.Contains(y, want) {
+			t.Errorf("substrate-scope Deployment lacks %q:\n%s", want, y)
+		}
 	}
 }

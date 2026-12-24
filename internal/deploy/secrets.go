@@ -41,6 +41,16 @@ const (
 	SwitchboardIngressSecret = "switchboard-ingress" // key: token
 )
 
+// Where substrate-scope's attach token Secret lives, and what reads it:
+// the Deployment in deploy/profiles/substrate/scope mounts key "token"
+// (optionally) at /run/attach/token at startup to enable its attach
+// proxy (Wake button and embedded mast-web UI).
+const (
+	ScopeNamespace    = "substrate-scope"
+	Scope             = "substrate-scope"
+	ScopeAttachSecret = "substrate-scope-attach" //nolint:gosec // G101: Kubernetes Secret name, not a credential (key: token)
+)
+
 // secretWrite is a Secret up writes because the cluster's copy is missing
 // or differs: its data, and why. Deployments that read it only at startup
 // are startup readers (readers), restarted when they run on an older copy.
@@ -177,6 +187,73 @@ func switchboardSecret(ctx context.Context, p *Plan, c cluster.Cluster, t agent.
 		Why: d + " against the render"}, nil
 }
 
+// scopeAttachSecret returns substrate-scope's attach token Secret if the
+// render deploys substrate-scope and the cluster's copy is missing or
+// differs from the agent's attach token.
+func scopeAttachSecret(ctx context.Context, p *Plan, c cluster.Cluster, t agent.Tokens, haveTokens bool) (*secretWrite, error) {
+	if _, ok := p.Objects.Find("Deployment", ScopeNamespace, Scope); !ok {
+		return nil, nil
+	}
+	want := map[string][]byte{"token": []byte("\x00")}
+	if haveTokens {
+		want["token"] = []byte(t.Attach)
+	}
+	live, found, err := c.Secret(ctx, ScopeNamespace, ScopeAttachSecret)
+	if err != nil {
+		return nil, fmt.Errorf("secret %s/%s: %w", ScopeNamespace, ScopeAttachSecret, err)
+	}
+	d := diffData(live, found, want)
+	if d == "" {
+		return nil, nil
+	}
+	return &secretWrite{
+		Namespace: ScopeNamespace,
+		Name:      ScopeAttachSecret,
+		Data:      want,
+		Why:       d + " against agent-tokens",
+	}, nil
+}
+
+// secretStatus compares managed, ingress, switchboard, audit, and
+// substrate-scope Secrets against the cluster and reports differences via add.
+func secretStatus(ctx context.Context, p *Plan, c cluster.Cluster, t agent.Tokens, haveTokens bool, add func(what, detail string)) error {
+	managed, err := managedSecrets(ctx, p, c)
+	if err != nil {
+		return err
+	}
+	for _, w := range managed {
+		add(w.what(), w.Why)
+	}
+	ingTok, ingWanted, ingFound, err := ingressToken(ctx, p, c)
+	if err != nil {
+		return err
+	}
+	if ingWanted && !ingFound {
+		add("secret "+CredentialsNamespace+"/"+SwitchboardIngressSecret, "missing (up generates switchboard's outbound ingress token)")
+		ingTok = "\x00"
+	}
+	if haveTokens {
+		sw, err := switchboardSecret(ctx, p, c, t, ingTok)
+		if err != nil {
+			return err
+		}
+		if sw != nil {
+			add(sw.what(), sw.Why)
+		}
+	}
+	if aud, err := auditSecret(ctx, p, c, t, haveTokens, ingTok); err != nil {
+		return err
+	} else if aud != nil {
+		add(aud.what(), aud.Why)
+	}
+	if scopeSec, err := scopeAttachSecret(ctx, p, c, t, haveTokens); err != nil {
+		return err
+	} else if scopeSec != nil {
+		add(scopeSec.what(), scopeSec.Why)
+	}
+	return nil
+}
+
 // writeSecrets applies each Secret, or in a dry run says it would; a
 // Secret in a namespace the run creates can't be validated by a dry run.
 func writeSecrets(ctx context.Context, c cluster.Cluster, ws []secretWrite, pending map[string]bool, dryRun bool, log func(string, ...any)) error {
@@ -194,13 +271,17 @@ func writeSecrets(ctx context.Context, c cluster.Cluster, ws []secretWrite, pend
 }
 
 // readers returns every startup reader of p: the fixed ones, switchboard
-// when the render runs it (its configuration, template and bearer), and
-// the Deployments each managed Secret names under restart.
+// and substrate-scope when the render runs them, and the Deployments
+// each managed Secret names under restart.
 func readers(p *Plan) []startupReader {
 	rs := slices.Clone(startupReaders)
 	if _, ok := p.Objects.Find("Deployment", SwitchboardNamespace, Switchboard); ok {
 		rs = append(rs, startupReader{Kind: "secret", Namespace: SwitchboardNamespace, Name: SwitchboardSecret,
 			Deployment: Switchboard, What: "its configuration and agent template"})
+	}
+	if _, ok := p.Objects.Find("Deployment", ScopeNamespace, Scope); ok {
+		rs = append(rs, startupReader{Kind: "secret", Namespace: ScopeNamespace, Name: ScopeAttachSecret,
+			Deployment: Scope, What: "its attach token"})
 	}
 	for _, m := range p.Env.Secrets {
 		for _, d := range m.Restart {
