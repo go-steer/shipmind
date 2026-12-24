@@ -1401,7 +1401,7 @@ func TestPostureBundleAndImageChecks(t *testing.T) {
 	if err := json.Unmarshal(chatCfgBytes, &chatCfg); err != nil {
 		t.Fatal(err)
 	}
-	if chatCfg.Agent.MaxSteps != 50 || chatCfg.Agent.MaxWallclockSeconds != 600 || chatCfg.Agent.MaxSessionCostUSD != 10 || !chatCfg.Agent.FinalReport {
+	if chatCfg.Agent.MaxSteps != 50 || chatCfg.Agent.MaxWallclockSeconds != 600 || chatCfg.Agent.MaxSessionCostUSD != 20 || !chatCfg.Agent.FinalReport {
 		t.Errorf("gke-chat agent budgets = %+v", chatCfg.Agent)
 	}
 	wantAllow := []string{

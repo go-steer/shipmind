@@ -29,7 +29,9 @@ release is a tested set of component versions (see "Cutting a release" in
   shutdown 2027-01-15) to `gemini-helium` across `env.DefaultModel`,
   `agents/sre-triage/{gke-triage-f,gke-chat,gke-watchboard}/.agents/config.json`,
   `agents/sre-triage/ax/task-core-agent.yaml.tmpl`, and
-  `images/agent/Dockerfile` (#180).
+  `images/agent/Dockerfile`, and scaled the three recipes' dollar cost
+  budgets (`progress_guard`, `max_session_cost_usd`, `max_daily_cost_usd`)
+  2× to match `gemini-helium`'s $1.50/$7.50 pricing (#180).
 - Pinned `substrate-scope` to `dadc7224` (`@sha256:2856cb8e`), bumping its
   vendored `mast-web` SPA from `v0.5.0-6-ga000c8f` to `v0.8.0` for
   `core-agent` `v3.3.1` attach protocol `v1.21`–`v1.22` compatibility

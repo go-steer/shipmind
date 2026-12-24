@@ -4,8 +4,8 @@
     "description": "Answers questions about GKE clusters, investigates live workloads, and reviews cluster posture in a conversation.",
     "display_name": "gke-chat",
     "final_report": true,
-    "max_daily_cost_usd": 50,
-    "max_session_cost_usd": 10,
+    "max_daily_cost_usd": 100,
+    "max_session_cost_usd": 20,
     "max_steps": 50,
     "max_wallclock_seconds": 600
   },
@@ -52,9 +52,9 @@
   },
   "safety": {
     "progress_guard": {
-      "max_cost_usd": 1.5,
+      "max_cost_usd": 3,
       "min_turns": 6,
-      "warn_cost_usd": 0.5
+      "warn_cost_usd": 1
     }
   },
   "tools": {

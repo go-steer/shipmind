@@ -22,6 +22,14 @@ item 6.
    all `builtin_tools` off. All three baked recipes (`gke-triage-f`,
    `gke-chat`, `gke-watchboard`), `images/agent/Dockerfile` (`TASK_FLAGS` /
    `VCS_TASK_FLAGS`), and `env.DefaultModel` now default to `gemini-helium`.
+   To preserve the same per-turn, per-session, and daily work ceilings at
+   `gemini-helium`'s 2× per-token price ($1.50/$7.50 vs $0.75/$3.75 on
+   `gemini-3.8-flash`), all three recipes scale their dollar budgets 2×
+   (`gke-triage-f`: progress guard $0.50/$1.50, daily $20; `gke-watchboard`:
+   progress guard $0.40/$1.00, session $10, daily $30; `gke-chat`: progress
+   guard $1.00/$3.00, session $20, daily $100). Live overlays
+   (`go-steer/shipmind-deploy#4`) still run a `shipmind scenario canary`
+   check against the rebuilt `images/agent` before promoting the pin.
 2. **Environment-level and per-role model overrides in `shipmind.yaml`.**
    `task-core-agent.yaml.tmpl` renders `- --model={{ .Model }}` instead of
    hardcoding the model ID, and `env.Agent` accepts optional validated

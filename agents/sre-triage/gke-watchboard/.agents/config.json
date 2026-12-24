@@ -4,8 +4,8 @@
     "description": "Evaluates batched Kubernetes warning digests from k8s-lookout's watchboard and summarizes actionable leading indicators.",
     "display_name": "gke-watchboard",
     "final_report": true,
-    "max_daily_cost_usd": 15,
-    "max_session_cost_usd": 5,
+    "max_daily_cost_usd": 30,
+    "max_session_cost_usd": 10,
     "max_steps": 6,
     "max_wallclock_seconds": 90
   },
@@ -45,9 +45,9 @@
   },
   "safety": {
     "progress_guard": {
-      "max_cost_usd": 0.5,
+      "max_cost_usd": 1,
       "min_turns": 3,
-      "warn_cost_usd": 0.2
+      "warn_cost_usd": 0.4
     }
   },
   "tools": {
