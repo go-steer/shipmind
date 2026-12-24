@@ -1969,7 +1969,24 @@ func TestScopeAttachSecret(t *testing.T) {
 		t.Errorf("Up secret read error = %v, writes = %v", err, writes(errC.ops))
 	}
 
-	// 9. Without substrate-scope Deployment in the render: no Secret check or write.
+	// 9. Conflicting shipmind.yaml secrets entry for substrate-scope/substrate-scope-attach:
+	// refused before any writes so managedSecrets and scopeAttachSecret never fight.
+	clashPlan := scopePlan()
+	clashPlan.Env.Secrets = []env.ManagedSecret{{
+		Secret:  ScopeNamespace + "/" + ScopeAttachSecret,
+		Keys:    map[string]string{"token": "scope-attach-tok"},
+		Restart: []string{Scope},
+	}}
+	clashPlan.Secrets = fakeSource{"example-project/scope-attach-tok": "manual-tok"}
+	c = inSync(t)
+	if _, err := Status(ctx, clashPlan, c); err == nil || !strings.Contains(err.Error(), "shipmind.yaml secrets lists substrate-scope/substrate-scope-attach") {
+		t.Errorf("Status conflicting secrets entry = %v, want conflict error", err)
+	}
+	if err := Up(ctx, clashPlan, c, UpOptions{}); err == nil || !strings.Contains(err.Error(), "shipmind.yaml secrets lists substrate-scope/substrate-scope-attach") || len(writes(c.ops)) != 0 {
+		t.Errorf("Up conflicting secrets entry = %v, writes = %v", err, writes(c.ops))
+	}
+
+	// 10. Without substrate-scope Deployment in the render: no Secret check or write.
 	c = inSync(t)
 	if r, err := Status(ctx, plan(t), c); err != nil || len(r.Changes) != 0 {
 		t.Errorf("no substrate-scope Status = %+v, %v", r, err)

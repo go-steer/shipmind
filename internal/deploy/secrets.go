@@ -194,6 +194,12 @@ func scopeAttachSecret(ctx context.Context, p *Plan, c cluster.Cluster, t agent.
 	if _, ok := p.Objects.Find("Deployment", ScopeNamespace, Scope); !ok {
 		return nil, nil
 	}
+	for _, m := range p.Env.Secrets {
+		if m.Namespace() == ScopeNamespace && m.Name() == ScopeAttachSecret {
+			return nil, fmt.Errorf("shipmind.yaml secrets lists %s/%s, which shipmind now mirrors from %s/%s; remove that secrets entry",
+				ScopeNamespace, ScopeAttachSecret, Namespace, TokensSecret)
+		}
+	}
 	want := map[string][]byte{"token": []byte("\x00")}
 	if haveTokens {
 		want["token"] = []byte(t.Attach)
