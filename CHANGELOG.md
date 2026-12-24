@@ -25,6 +25,11 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ### Changed
 
+- Pinned `substrate-scope` to `c4489625` (`@sha256:2da754fd`), bumping its
+  vendored `mast-web` SPA from `v0.8.0` to `v0.8.1` (fixing the 8-item
+  truncation on the inline `/` slash menu popup and adding model, cached
+  tokens, and replayed usage to per-turn inline chat footers;
+  `go-steer/substrate-scope#31`, `go-steer/mast-web#160`, #179).
 - Moved the default agent model from `gemini-3.8-flash` (deprecated,
   shutdown 2027-01-15) to `gemini-helium` across `env.DefaultModel`,
   `agents/sre-triage/{gke-triage-f,gke-chat,gke-watchboard}/.agents/config.json`,
