@@ -261,9 +261,10 @@ component-specific rules such as ax's Postgres keeping its volume.
 SHA and adds its own values, and a `shipmind.yaml` with what kustomize
 can't carry: the kube context (every command passes it explicitly, never
 the current context), the agent's ax settings (atespace, project,
-Workspace, `agent.incidentImage` and optional `agent.chatImage`, `agent.clusters`
-with `home`, optional `regions`, and live `scope`) and the changes `status`
-should expect.
+Workspace, `agent.incidentImage` and optional `agent.chatImage`, optional
+`agent.model` and per-role `incidentModel`/`chatModel`/`watchboardModel`
+overrides, `agent.clusters` with `home`, optional `regions`, and live
+`scope`) and the changes `status` should expect.
 
 **The agent's ax objects.** Two pieces of an environment are not
 Kubernetes manifests. The ax task templates lookout stamps tasks from
@@ -506,7 +507,7 @@ specialists' turns are archived with the session's.
 requires lookout's audit and leeway's report to have been called, to
 have succeeded, and leeway's report to have reached the cluster (#127).
 
-**Launching one.** `shipmind scenario canary -image <ref> [-archive gs://bucket/prefix] <environment>
+**Launching one.** `shipmind scenario canary -image <ref> [-model <id>] [-archive gs://bucket/prefix] <environment>
 <scenario>` renders the environment's chat task and Workspace from the
 checkout it is run in, with the candidate image and under a name of
 their own, puts them in a Secret, and starts a one-off Job in

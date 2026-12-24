@@ -63,6 +63,7 @@ func runCanary(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	root := fs.String("root", ".", "the shipmind checkout the candidate is built from: its task and Workspace templates, its scenarios")
 	image := fs.String("image", "", "the candidate agent image (images/agent), pinned by digest")
+	model := fs.String("model", "", "candidate model ID to test (default: the environment's effective chat model)")
 	runner := fs.String("runner-image", "", "the e2e-runner image to run the scenario with, pinned by digest (default: versions.yaml's e2e-runner pin, which must be built from a commit that has the scenario)")
 	clusterName := fs.String("cluster", "", "cluster name or full GKE resource path to ask about (default: agent.clusters.home)")
 	archiveTo := fs.String("archive", "", "store the run's record (transcript.sse, usage.json, result.json, meta.json) under gs://bucket/prefix (default: the environment overlay's nightly CronJob -archive target, if set)")
@@ -110,7 +111,7 @@ func runCanary(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	run, err := deploy.Canary(context.Background(), *root, e, newCluster(e.Context), deploy.CanaryOptions{
-		Image: *image, RunnerImage: *runner, Scenario: name, Cluster: *clusterName, Archive: *archiveTo, DryRun: *dryRun,
+		Image: *image, Model: *model, RunnerImage: *runner, Scenario: name, Cluster: *clusterName, Archive: *archiveTo, DryRun: *dryRun,
 	})
 	if run == nil {
 		fmt.Fprintf(stderr, "shipmind scenario canary: %v\n", err)

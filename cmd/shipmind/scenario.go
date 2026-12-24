@@ -95,7 +95,7 @@ var (
 )
 
 const scenarioUsage = `usage: shipmind scenario run -atespace A (-context C | -in-cluster) [-router URL] [-router-cert F -router-trust F] [-keep] [-json FILE] [-archive gs://bucket/prefix] [-judge MODEL -judge-project P] [-task FILE -cluster PATH [-workspace FILE]] <scenario-dir>
-       shipmind scenario canary -image REF [-runner-image REF] [-root DIR] [-cluster NAME] [-archive gs://bucket/prefix] [-dry-run] <environment-dir> <scenario>
+       shipmind scenario canary -image REF [-model MODEL] [-runner-image REF] [-root DIR] [-cluster NAME] [-archive gs://bucket/prefix] [-dry-run] <environment-dir> <scenario>
        shipmind scenario judge -model MODEL -project P [-region R] [-effort E] [-scenarios DIR] <result.json>...
        shipmind scenario regrade [-scenarios DIR] [-scenario NAME] [-since DATE] [-judge MODEL -judge-project P] [-json] [-v] <path-or-gs-uri>...`
 

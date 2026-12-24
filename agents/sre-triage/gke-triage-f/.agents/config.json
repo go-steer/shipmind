@@ -4,7 +4,7 @@
     "description": "Autonomous triage of GKE cluster incidents surfaced by k8s-lookout.",
     "display_name": "gke-triage-f",
     "final_report": true,
-    "max_daily_cost_usd": 10,
+    "max_daily_cost_usd": 20,
     "max_steps": 8,
     "max_wallclock_seconds": 150
   },
@@ -22,7 +22,7 @@
       "url_context": false,
       "web_search": false
     },
-    "name": "gemini-3.8-flash"
+    "name": "gemini-helium"
   },
   "permissions": {
     "allow": [
@@ -44,9 +44,9 @@
   },
   "safety": {
     "progress_guard": {
-      "max_cost_usd": 0.75,
+      "max_cost_usd": 1.5,
       "min_turns": 4,
-      "warn_cost_usd": 0.25
+      "warn_cost_usd": 0.5
     }
   },
   "tools": {

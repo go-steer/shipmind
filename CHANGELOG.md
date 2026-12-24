@@ -10,6 +10,12 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ### Added
 
+- `shipmind.yaml` now accepts optional `agent.model` (default
+  `gemini-helium`) and per-role overrides (`agent.incidentModel`,
+  `agent.chatModel`, `agent.watchboardModel`) rendered into ax task templates
+  (`--model=...`) and augmented Workspace configs, and `shipmind scenario
+  canary` adds an optional `-model` flag for throwaway model evaluation
+  (#180).
 - `shipmind up` and `shipmind status` now mirror `lookout-ax/agent-tokens`
   key `attach` into `substrate-scope/substrate-scope-attach` key `token`
   whenever the rendered plan deploys `substrate-scope` (without rotating
@@ -19,6 +25,13 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ### Changed
 
+- Moved the default agent model from `gemini-3.8-flash` (deprecated,
+  shutdown 2027-01-15) to `gemini-helium` across `env.DefaultModel`,
+  `agents/sre-triage/{gke-triage-f,gke-chat,gke-watchboard}/.agents/config.json`,
+  `agents/sre-triage/ax/task-core-agent.yaml.tmpl`, and
+  `images/agent/Dockerfile`, and scaled the three recipes' dollar cost
+  budgets (`progress_guard`, `max_session_cost_usd`, `max_daily_cost_usd`)
+  2× to match `gemini-helium`'s $1.50/$7.50 pricing (#180).
 - Pinned `substrate-scope` to `dadc7224` (`@sha256:2856cb8e`), bumping its
   vendored `mast-web` SPA from `v0.5.0-6-ga000c8f` to `v0.8.0` for
   `core-agent` `v3.3.1` attach protocol `v1.21`–`v1.22` compatibility
