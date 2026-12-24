@@ -69,6 +69,10 @@ var (
 type CanaryOptions struct {
 	// Image is the candidate agent image (images/agent), by digest.
 	Image string
+	// Model, when set, overrides the environment's chat model for this
+	// canary run (e.g. to A/B test a candidate model without editing
+	// shipmind.yaml). Empty uses the environment's EffectiveChatModel.
+	Model string
 	// RunnerImage is the e2e-runner image, by digest: one built from a
 	// commit whose runner knows chat scenarios and carries Scenario.
 	RunnerImage string
@@ -142,6 +146,9 @@ func Canary(ctx context.Context, root string, e *env.Env, c cluster.Cluster, o C
 	// Workspace under the run's name so the live one is left alone.
 	candidate := *e
 	candidate.Agent.ChatImage = o.Image
+	if o.Model != "" {
+		candidate.Agent.ChatModel = o.Model
+	}
 	candidate.Agent.Workspace = run.Name
 	workspace, err := agent.Workspace(root, &candidate)
 	if err != nil {
@@ -196,6 +203,8 @@ func (o CanaryOptions) check(e *env.Env) (string, error) {
 		return "", fmt.Errorf("runner image %q: want an e2e-runner image pinned by digest", o.RunnerImage)
 	case !canaryScenario.MatchString(o.Scenario) || len(o.Scenario) > 40:
 		return "", fmt.Errorf("scenario %q: want a scenario's name", o.Scenario)
+	case o.Model != "" && !env.ValidModelID(o.Model):
+		return "", fmt.Errorf("model %q: want a model ID (letters, digits, '.', '_' or '-', starting with a letter or digit)", o.Model)
 	}
 	if o.Archive != "" {
 		if _, err := archive.Parse(o.Archive); err != nil {

@@ -232,6 +232,68 @@ func TestIdleSuspend(t *testing.T) {
 	}
 }
 
+func TestAgentModel(t *testing.T) {
+	if DefaultModel != "gemini-helium" {
+		t.Fatalf("DefaultModel = %q, want gemini-helium", DefaultModel)
+	}
+	var empty Agent
+	if got := empty.EffectiveModel(); got != DefaultModel {
+		t.Errorf("empty EffectiveModel = %q", got)
+	}
+	if got := empty.EffectiveIncidentModel(); got != DefaultModel {
+		t.Errorf("empty EffectiveIncidentModel = %q", got)
+	}
+	if got := empty.EffectiveChatModel(); got != DefaultModel {
+		t.Errorf("empty EffectiveChatModel = %q", got)
+	}
+	if got := empty.EffectiveWatchboardModel(); got != DefaultModel {
+		t.Errorf("empty EffectiveWatchboardModel = %q", got)
+	}
+
+	baseOnly := Agent{Model: "gemini-4-neon"}
+	if baseOnly.EffectiveModel() != "gemini-4-neon" ||
+		baseOnly.EffectiveIncidentModel() != "gemini-4-neon" ||
+		baseOnly.EffectiveChatModel() != "gemini-4-neon" ||
+		baseOnly.EffectiveWatchboardModel() != "gemini-4-neon" {
+		t.Errorf("baseOnly effective models = (%q, %q, %q, %q)",
+			baseOnly.EffectiveModel(), baseOnly.EffectiveIncidentModel(),
+			baseOnly.EffectiveChatModel(), baseOnly.EffectiveWatchboardModel())
+	}
+
+	perRole := Agent{
+		Model:           "gemini-helium",
+		IncidentModel:   "gemini-4-hydrogen",
+		ChatModel:       "gemini-4-neon",
+		WatchboardModel: "gemini-3.8-flash",
+	}
+	if perRole.EffectiveIncidentModel() != "gemini-4-hydrogen" ||
+		perRole.EffectiveChatModel() != "gemini-4-neon" ||
+		perRole.EffectiveWatchboardModel() != "gemini-3.8-flash" {
+		t.Errorf("perRole effective models = (%q, %q, %q)",
+			perRole.EffectiveIncidentModel(), perRole.EffectiveChatModel(), perRole.EffectiveWatchboardModel())
+	}
+
+	withModels := strings.Replace(good, "  clusters:\n",
+		"  model: gemini-helium\n  incidentModel: gemini-4-hydrogen\n  chatModel: gemini-4-neon\n  watchboardModel: gemini-helium\n  clusters:\n", 1)
+	e, err := Parse(strings.NewReader(withModels))
+	if err != nil {
+		t.Fatalf("Parse valid models: %v", err)
+	}
+	if e.Agent.Model != "gemini-helium" || e.Agent.IncidentModel != "gemini-4-hydrogen" ||
+		e.Agent.ChatModel != "gemini-4-neon" || e.Agent.WatchboardModel != "gemini-helium" {
+		t.Errorf("parsed models = %+v", e.Agent)
+	}
+
+	for _, field := range []string{"model", "incidentModel", "chatModel", "watchboardModel"} {
+		for _, bad := range []string{"-flag", "has space", "gemini/helium", strings.Repeat("a", 129)} {
+			doc := strings.Replace(good, "  clusters:\n", "  "+field+": "+bad+"\n  clusters:\n", 1)
+			if _, err := Parse(strings.NewReader(doc)); err == nil || !strings.Contains(err.Error(), "agent."+field) {
+				t.Errorf("%s=%q: err = %v, want agent.%s validation error", field, bad, err, field)
+			}
+		}
+	}
+}
+
 func withVCS(vcsBody string) string {
 	doc := strings.Replace(good, "  clusters:\n", "  chatImage: registry.example.com/agent-core@"+digest+"\n  clusters:\n", 1)
 	return strings.Replace(doc, "expect:", "  vcs:\n"+vcsBody+"expect:", 1)

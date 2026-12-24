@@ -128,7 +128,7 @@ func Task(root string, e *env.Env, t Tokens) ([]byte, error) {
 	if autoPR {
 		vcsSecret = e.Agent.VCS.Secret
 	}
-	return coreAgentTask(root, e, t, IncidentBundle, e.Agent.IncidentImage, cfgPath, vcsSecret, alert, e.Agent.IdleSuspend(), nil)
+	return coreAgentTask(root, e, t, IncidentBundle, e.Agent.IncidentImage, e.Agent.EffectiveIncidentModel(), cfgPath, vcsSecret, alert, e.Agent.IdleSuspend(), nil)
 }
 
 // WatchboardTask renders the core-agent ax task template lookout stamps
@@ -149,7 +149,7 @@ func WatchboardTask(root string, e *env.Env, t Tokens) ([]byte, error) {
 	if alert {
 		cfgPath = "/workspace/repo/watchboard-config.json"
 	}
-	return coreAgentTask(root, e, t, WatchboardBundle, e.Agent.IncidentImage, cfgPath, "", alert, WatchboardIdleSuspendAfter, nil)
+	return coreAgentTask(root, e, t, WatchboardBundle, e.Agent.IncidentImage, e.Agent.EffectiveWatchboardModel(), cfgPath, "", alert, WatchboardIdleSuspendAfter, nil)
 }
 
 // ChatTask renders the core-agent task template switchboard starts a
@@ -167,7 +167,7 @@ func ChatTask(root string, e *env.Env, t Tokens) ([]byte, error) {
 		cfgPath = "/workspace/repo/chat-config.json"
 		vcsSecret = e.Agent.VCS.Secret
 	}
-	return coreAgentTask(root, e, t, ChatBundle, e.Agent.ChatImage, cfgPath, vcsSecret, false, e.Agent.IdleSuspend(), e.Agent.Clusters.Scope)
+	return coreAgentTask(root, e, t, ChatBundle, e.Agent.ChatImage, e.Agent.EffectiveChatModel(), cfgPath, vcsSecret, false, e.Agent.IdleSuspend(), e.Agent.Clusters.Scope)
 }
 
 // AuditTask renders the ax task template the scheduled posture runner
@@ -183,11 +183,11 @@ func AuditTask(root string, e *env.Env, t Tokens) ([]byte, error) {
 	if image == "" {
 		return nil, fmt.Errorf("audits.autoPR: needs agent.chatImage or agent.incidentImage")
 	}
-	return coreAgentTask(root, e, t, ChatBundle, image, "/workspace/repo/audit-config.json", e.Agent.VCS.Secret, false, e.Agent.IdleSuspend(), e.EffectiveAuditScope())
+	return coreAgentTask(root, e, t, ChatBundle, image, e.Agent.EffectiveChatModel(), "/workspace/repo/audit-config.json", e.Agent.VCS.Secret, false, e.Agent.IdleSuspend(), e.EffectiveAuditScope())
 }
 
 // coreAgentTask renders core-agent's task template for bundle from image.
-func coreAgentTask(root string, e *env.Env, t Tokens, bundle, image, cfgPath, vcsSecret string, switchboardIngress bool, idleSuspend string, scope []env.ClusterScope) ([]byte, error) {
+func coreAgentTask(root string, e *env.Env, t Tokens, bundle, image, model, cfgPath, vcsSecret string, switchboardIngress bool, idleSuspend string, scope []env.ClusterScope) ([]byte, error) {
 	if err := t.Check(); err != nil {
 		return nil, err
 	}
@@ -195,6 +195,7 @@ func coreAgentTask(root string, e *env.Env, t Tokens, bundle, image, cfgPath, vc
 		"Bundle":             bundle,
 		"Atespace":           e.Agent.Atespace,
 		"Image":              image,
+		"Model":              model,
 		"Project":            e.Agent.Project,
 		"Workspace":          e.Agent.Workspace,
 		"AttachToken":        t.Attach,
@@ -435,6 +436,7 @@ func ChatConfig(root string, e *env.Env) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	ensureSubmap(doc, "model")["name"] = e.Agent.EffectiveChatModel()
 	doc["vcs"] = buildVCSBlock(e.Agent.VCS)
 	doc["subagents"] = []any{proposeChangeSpec()}
 	appendPermissionsAllow(doc,
@@ -484,6 +486,7 @@ func IncidentConfig(root string, e *env.Env) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	ensureSubmap(doc, "model")["name"] = e.Agent.EffectiveIncidentModel()
 	agentCfg, _ := doc["agent"].(map[string]any)
 	if agentCfg == nil {
 		agentCfg = map[string]any{}
@@ -526,6 +529,7 @@ func WatchboardConfig(root string, e *env.Env) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	ensureSubmap(doc, "model")["name"] = e.Agent.EffectiveWatchboardModel()
 	doc["alerts"] = switchboardAlertBlock(e.Slack.AlertChannel, "Posts actionable watchboard warning digest summaries to the on-call Slack channel through switchboard.")
 	appendPermissionsAllow(doc, "alert:slack")
 	return json.MarshalIndent(doc, "", "  ")
@@ -551,6 +555,7 @@ func AuditConfig(root string, e *env.Env) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	ensureSubmap(doc, "model")["name"] = e.Agent.EffectiveChatModel()
 	agentCfg := ensureSubmap(doc, "agent")
 	agentCfg["max_steps"] = 15
 	agentCfg["max_wallclock_seconds"] = 240

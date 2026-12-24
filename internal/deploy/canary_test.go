@@ -255,6 +255,7 @@ func TestCanaryRefuses(t *testing.T) {
 		{"image by tag", func(_ *env.Env, o *CanaryOptions, _ *fakeCluster) { o.Image = "registry.example.com/agent:latest" }, "want the candidate agent image pinned by digest"},
 		{"runner by tag", func(_ *env.Env, o *CanaryOptions, _ *fakeCluster) { o.RunnerImage = "e2e-runner:latest" }, "want an e2e-runner image pinned by digest"},
 		{"scenario path", func(_ *env.Env, o *CanaryOptions, _ *fakeCluster) { o.Scenario = "../x" }, "want a scenario's name"},
+		{"bad model", func(_ *env.Env, o *CanaryOptions, _ *fakeCluster) { o.Model = "--bad" }, "want a model ID"},
 		{"no home cluster", func(e *env.Env, _ *CanaryOptions, _ *fakeCluster) { e.Agent.Clusters = env.Clusters{} }, "sets no agent.clusters.home"},
 		{"unknown cluster", func(_ *env.Env, o *CanaryOptions, _ *fakeCluster) { o.Cluster = "staging" }, `cluster "staging" is not agent.clusters.home or an explicit path in agent.clusters.scope`},
 		{"bad archive", func(_ *env.Env, o *CanaryOptions, _ *fakeCluster) { o.Archive = "runs/stage" }, "want gs://bucket/prefix"},
@@ -296,6 +297,62 @@ func TestCanaryJobRefused(t *testing.T) {
 	run, err := Canary(context.Background(), root, canaryEnv(), stuck, canaryOptions())
 	if run != nil || err == nil || !strings.Contains(err.Error(), "apply failed") || !strings.Contains(err.Error(), "was not removed, delete it by hand: no delete") {
 		t.Errorf("run %+v, err %v", run, err)
+	}
+}
+
+func TestCanaryModelOverride(t *testing.T) {
+	c := canaryCluster()
+	e := canaryEnv()
+	e.Agent.Model = "gemini-helium"
+	e.Agent.VCS = &env.VCS{
+		Secret:       "gh-token",
+		Repositories: []env.Repository{{Repository: "org/gitops"}},
+	}
+	o := canaryOptions()
+	o.Model = "gemini-4-neon"
+	if _, err := Canary(context.Background(), root, e, c, o); err != nil {
+		t.Fatalf("Canary: %v", err)
+	}
+	var sec struct {
+		Data map[string]string `yaml:"data"`
+	}
+	if err := yaml.Unmarshal([]byte(c.applied[0]), &sec); err != nil {
+		t.Fatalf("secret YAML: %v", err)
+	}
+	taskBytes, err := base64.StdEncoding.DecodeString(sec.Data["task.yaml"])
+	if err != nil {
+		t.Fatalf("decode task.yaml: %v", err)
+	}
+	if !strings.Contains(string(taskBytes), "--model=gemini-4-neon") {
+		t.Errorf("canary task.yaml lacks --model=gemini-4-neon:\n%s", taskBytes)
+	}
+	wsBytes, err := base64.StdEncoding.DecodeString(sec.Data["workspace.yaml"])
+	if err != nil {
+		t.Fatalf("decode workspace.yaml: %v", err)
+	}
+	var ws struct {
+		Spec struct {
+			Files []struct {
+				Path    string `yaml:"path"`
+				Content string `yaml:"content"`
+			} `yaml:"files"`
+		} `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal(wsBytes, &ws); err != nil {
+		t.Fatalf("workspace YAML: %v", err)
+	}
+	var chatCfg string
+	for _, f := range ws.Spec.Files {
+		if f.Path == "chat-config.json" {
+			chatCfg = f.Content
+			break
+		}
+	}
+	if !strings.Contains(chatCfg, `"name": "gemini-4-neon"`) {
+		t.Errorf("canary workspace chat-config.json lacks overridden model name:\n%s", chatCfg)
+	}
+	if e.Agent.ChatModel != "" {
+		t.Errorf("Canary mutated caller env.Agent.ChatModel = %q", e.Agent.ChatModel)
 	}
 }
 

@@ -236,8 +236,8 @@ ARG ROUTER_HOST=atenet-router.ate-system.svc.cluster.local
 # check boots what a task boots (internal/agent's test keeps the two in
 # step): the provider decides which tools come on by default, and a
 # disabled tool another one needs is a startup error.
-ARG TASK_FLAGS="--provider=vertex --model=gemini-3.8-flash --checkpoint=operator --disable-tools=bash,read_file,read_many_files,view_file_outline,write_file,edit_file,delete_file,stat,list_dir,glob,grep --agentic-tools=false --no-background-agents --no-pricing-refresh"
-ARG VCS_TASK_FLAGS="--provider=vertex --model=gemini-3.8-flash --checkpoint=operator --disable-tools=bash,read_many_files,view_file_outline,delete_file,stat,list_dir,glob --agentic-tools=false --no-background-agents --no-pricing-refresh"
+ARG TASK_FLAGS="--provider=vertex --model=gemini-helium --checkpoint=operator --disable-tools=bash,read_file,read_many_files,view_file_outline,write_file,edit_file,delete_file,stat,list_dir,glob,grep --agentic-tools=false --no-background-agents --no-pricing-refresh"
+ARG VCS_TASK_FLAGS="--provider=vertex --model=gemini-helium --checkpoint=operator --disable-tools=bash,read_many_files,view_file_outline,delete_file,stat,list_dir,glob --agentic-tools=false --no-background-agents --no-pricing-refresh"
 RUN set -e; mkdir -p /tmp/content; \
     boot() { \
       label="$1"; cfg="$2"; extra="$3"; flags="$4"; recipe="$5"; scope="$6"; lscope="$7"; \

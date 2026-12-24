@@ -79,7 +79,7 @@ spec:
     - /opt/core-agent/recipes/{{ .Bundle }}/.agents/config.json
 {{- end }}
     - --provider=vertex
-    - --model=gemini-3.8-flash
+    - --model={{ .Model }}
     - --no-repl
     # Session API (what switchboard, lookout's sink and the nightly
     # scenario speak), reached through the runner's spec.http.port

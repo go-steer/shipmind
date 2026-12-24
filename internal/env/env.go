@@ -90,6 +90,20 @@ type Agent struct {
 	// pinned by digest, that switchboard's threads run. Required when
 	// deploying switchboard, running a canary, or enabling chat VCS.
 	ChatImage string `yaml:"chatImage,omitempty"`
+	// Model, when set, is the default model ID passed to core-agent
+	// (--model) across all tasks (incidents, watchboard, chat, and
+	// audit) when a role-specific override is unset. Empty defaults to
+	// DefaultModel (gemini-helium).
+	Model string `yaml:"model,omitempty"`
+	// IncidentModel, when set, overrides Model for lookout's
+	// per-incident gke-triage-f tasks.
+	IncidentModel string `yaml:"incidentModel,omitempty"`
+	// ChatModel, when set, overrides Model for switchboard's gke-chat
+	// threads and scheduled audit auto-PR tasks.
+	ChatModel string `yaml:"chatModel,omitempty"`
+	// WatchboardModel, when set, overrides Model for lookout's
+	// per-cluster gke-watchboard tasks.
+	WatchboardModel string `yaml:"watchboardModel,omitempty"`
 	// IdleSuspendAfter is how long a task may go without requests before
 	// ax suspends it (its spec.idle.suspendAfter), as a Go duration from 1m
 	// to 20m; empty is DefaultIdleSuspendAfter (10m). Shorter frees worker
@@ -207,6 +221,51 @@ type ManagedSecret struct {
 func (m ManagedSecret) Namespace() string { ns, _, _ := strings.Cut(m.Secret, "/"); return ns }
 func (m ManagedSecret) Name() string      { _, n, _ := strings.Cut(m.Secret, "/"); return n }
 
+// DefaultModel is the model ID rendered into core-agent task templates when
+// neither agent.model nor a role-specific model override is set.
+const DefaultModel = "gemini-helium"
+
+// EffectiveModel returns agent.model, or DefaultModel when unset.
+func (a Agent) EffectiveModel() string {
+	if a.Model == "" {
+		return DefaultModel
+	}
+	return a.Model
+}
+
+// EffectiveIncidentModel returns the model ID for gke-triage-f incident tasks:
+// agent.incidentModel, falling back to agent.model, then DefaultModel.
+func (a Agent) EffectiveIncidentModel() string {
+	if a.IncidentModel != "" {
+		return a.IncidentModel
+	}
+	return a.EffectiveModel()
+}
+
+// EffectiveChatModel returns the model ID for gke-chat (and audit) tasks:
+// agent.chatModel, falling back to agent.model, then DefaultModel.
+func (a Agent) EffectiveChatModel() string {
+	if a.ChatModel != "" {
+		return a.ChatModel
+	}
+	return a.EffectiveModel()
+}
+
+// EffectiveWatchboardModel returns the model ID for gke-watchboard tasks:
+// agent.watchboardModel, falling back to agent.model, then DefaultModel.
+func (a Agent) EffectiveWatchboardModel() string {
+	if a.WatchboardModel != "" {
+		return a.WatchboardModel
+	}
+	return a.EffectiveModel()
+}
+
+// ValidModelID reports whether s is a well-formed model identifier safe to
+// pass as --model=<id> and render into YAML task templates.
+func ValidModelID(s string) bool {
+	return modelIDRE.MatchString(s)
+}
+
 // DefaultIdleSuspendAfter is a task's idle timeout when agent.idleSuspendAfter
 // is unset.
 const DefaultIdleSuspendAfter = "10m"
@@ -241,6 +300,7 @@ var (
 	agentID     = regexp.MustCompile(`^((secret|workspace|deployment) [a-z0-9-]+/[a-z0-9.-]+|(substrate|rollout) [A-Za-z]+/[a-z0-9-]+/[a-z0-9.-]+|scope (access|project/[a-z][a-z0-9-]{4,28}[a-z0-9](/[a-z]+-[a-z]+[0-9]+(-[a-z])?)?|fleet/[a-z][a-z0-9-]{4,28}[a-z0-9]))$`)
 	repoSegRE   = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_.-]*$`)
 	branchRE    = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+	modelIDRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 )
 
 func validGitHubRepo(s string) bool {
@@ -331,6 +391,18 @@ func (e *Env) check() error {
 	}
 	if a.ChatImage != "" && !digestRef.MatchString(a.ChatImage) {
 		fail("agent.chatImage %q: want an image pinned by digest", a.ChatImage)
+	}
+	for _, m := range []struct {
+		field, val string
+	}{
+		{"agent.model", a.Model},
+		{"agent.incidentModel", a.IncidentModel},
+		{"agent.chatModel", a.ChatModel},
+		{"agent.watchboardModel", a.WatchboardModel},
+	} {
+		if m.val != "" && !ValidModelID(m.val) {
+			fail("%s %q: want a model ID (letters, digits, '.', '_' or '-', starting with a letter or digit)", m.field, m.val)
+		}
 	}
 	idleSuspend := 10 * time.Minute
 	if a.IdleSuspendAfter != "" {

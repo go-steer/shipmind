@@ -512,7 +512,7 @@ func TestChatTaskCoreAgent(t *testing.T) {
 	wantCmd := []string{
 		"core-agent",
 		"-c", "/opt/core-agent/recipes/" + ChatBundle + "/.agents/config.json",
-		"--provider=vertex", "--model=gemini-3.8-flash", "--no-repl",
+		"--provider=vertex", "--model=gemini-helium", "--no-repl",
 		"--attach-listen=127.0.0.1:8484", "--attach-token=CORE_AGENT_ATTACH_TOKEN",
 		"--session-db", "--session-db-path=/workspace/.core-agent/sessions.db",
 		"--checkpoint=operator", "--disable-tools=bash,read_file,read_many_files,view_file_outline,write_file,edit_file,delete_file,stat,list_dir,glob,grep", "--agentic-tools=false", "--no-background-agents", "--no-pricing-refresh",
@@ -1093,6 +1093,107 @@ func TestTaskIdleSuspend(t *testing.T) {
 				t.Errorf("%s, %s: rendered task lacks %q", tc.name, kind, tc.want)
 			}
 		}
+	}
+}
+
+func TestTaskModels(t *testing.T) {
+	mkEnv := func(model, incModel, chatModel, wbModel string) *env.Env {
+		e := testEnv()
+		e.Agent.ChatImage = "registry.example.com/agent-core@sha256:" + strings.Repeat("1", 64)
+		e.Agent.Model = model
+		e.Agent.IncidentModel = incModel
+		e.Agent.ChatModel = chatModel
+		e.Agent.WatchboardModel = wbModel
+		e.Agent.VCS = &env.VCS{
+			Secret:         "gh-token",
+			IncidentAutoPR: true,
+			Repositories:   []env.Repository{{Repository: "org/gitops"}},
+		}
+		e.Slack = &env.Slack{AlertChannel: "C0123456789"}
+		e.Audits = &env.Audits{Schedule: "17 5 * * *", AutoPR: true}
+		return e
+	}
+
+	for _, tc := range []struct {
+		name                                 string
+		e                                    *env.Env
+		wantInc, wantChat, wantWB, wantAudit string
+	}{
+		{
+			name:      "default gemini-helium",
+			e:         mkEnv("", "", "", ""),
+			wantInc:   env.DefaultModel,
+			wantChat:  env.DefaultModel,
+			wantWB:    env.DefaultModel,
+			wantAudit: env.DefaultModel,
+		},
+		{
+			name:      "environment base model",
+			e:         mkEnv("gemini-4-neon", "", "", ""),
+			wantInc:   "gemini-4-neon",
+			wantChat:  "gemini-4-neon",
+			wantWB:    "gemini-4-neon",
+			wantAudit: "gemini-4-neon",
+		},
+		{
+			name:      "per-role overrides",
+			e:         mkEnv("gemini-helium", "gemini-4-hydrogen", "gemini-4-neon", "gemini-3.8-flash"),
+			wantInc:   "gemini-4-hydrogen",
+			wantChat:  "gemini-4-neon",
+			wantWB:    "gemini-3.8-flash",
+			wantAudit: "gemini-4-neon",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tasks := []struct {
+				kind   string
+				render func(string, *env.Env, Tokens) ([]byte, error)
+				want   string
+			}{
+				{"incident", Task, tc.wantInc},
+				{"chat", ChatTask, tc.wantChat},
+				{"watchboard", WatchboardTask, tc.wantWB},
+				{"audit", AuditTask, tc.wantAudit},
+			}
+			for _, tk := range tasks {
+				b, err := tk.render(root, tc.e, tok)
+				if err != nil {
+					t.Fatalf("%s task: %v", tk.kind, err)
+				}
+				wantFlag := "--model=" + tk.want
+				if !strings.Contains(string(b), wantFlag) {
+					t.Errorf("%s task lacks %q:\n%s", tk.kind, wantFlag, b)
+				}
+			}
+
+			configs := []struct {
+				kind   string
+				render func(string, *env.Env) ([]byte, error)
+				want   string
+			}{
+				{"incident", IncidentConfig, tc.wantInc},
+				{"chat", ChatConfig, tc.wantChat},
+				{"watchboard", WatchboardConfig, tc.wantWB},
+				{"audit", AuditConfig, tc.wantAudit},
+			}
+			for _, cf := range configs {
+				b, err := cf.render(root, tc.e)
+				if err != nil {
+					t.Fatalf("%s config: %v", cf.kind, err)
+				}
+				var parsed struct {
+					Model struct {
+						Name string `json:"name"`
+					} `json:"model"`
+				}
+				if err := json.Unmarshal(b, &parsed); err != nil {
+					t.Fatalf("%s config JSON: %v", cf.kind, err)
+				}
+				if parsed.Model.Name != cf.want {
+					t.Errorf("%s config model.name = %q, want %q", cf.kind, parsed.Model.Name, cf.want)
+				}
+			}
+		})
 	}
 }
 

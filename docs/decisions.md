@@ -4,6 +4,55 @@ Newest first. Each entry: what was decided, why, and what was rejected.
 A decision that changes gets a new entry pointing at the old one; old
 entries are not edited.
 
+## 2026-12-24: Move default model to `gemini-helium` and make model selection configurable in `shipmind.yaml` (#180)
+
+Amends 2026-12-22 ("Platform BOM refresh ..., and keeping `gemini-3.8-flash`"),
+item 6.
+
+1. **Move `shipmind`'s default model from `gemini-3.8-flash` to `gemini-helium`.**
+   Both `gemini-3.8-flash` (shutdown 2027-01-15) and `gemini-4-hydrogen`
+   (shutdown 2027-01-15 / 2027-01-31) are deprecated in favor of
+   `gemini-helium` ($1.50/$7.50 per MTok, $0.075 cached, 1M context window).
+   `core-agent` `v3.3.1` (pinned in `versions.yaml`) ships `core-models`
+   `v0.17.3`, which includes `gemini-helium` pricing and 1M context window
+   (and `core-agent` `v3.3.1` classifies it as `TierMid`). Note that
+   `core-models` `v0.17.3`'s `geminiMajorVersion("gemini-helium")` returns
+   `0` and skips `gemini4TopLevel` (fixed in `core-models` `v0.17.4`), which
+   is harmless because `shipmind`'s recipes leave `thinking_level` unset and
+   all `builtin_tools` off. All three baked recipes (`gke-triage-f`,
+   `gke-chat`, `gke-watchboard`), `images/agent/Dockerfile` (`TASK_FLAGS` /
+   `VCS_TASK_FLAGS`), and `env.DefaultModel` now default to `gemini-helium`.
+2. **Environment-level and per-role model overrides in `shipmind.yaml`.**
+   `task-core-agent.yaml.tmpl` renders `- --model={{ .Model }}` instead of
+   hardcoding the model ID, and `env.Agent` accepts optional validated
+   model IDs:
+   - `agent.model`: default model for all agent tasks in the environment
+     (defaults to `env.DefaultModel`, `gemini-helium`);
+   - `agent.incidentModel`: optional override for `gke-triage-f` incident tasks;
+   - `agent.chatModel`: optional override for `gke-chat` threads and
+     scheduled audit auto-PR tasks;
+   - `agent.watchboardModel`: optional override for `gke-watchboard` tasks.
+   Augmented Workspace configs (`chat-config.json`, `incident-config.json`,
+   `watchboard-config.json`, `audit-config.json`) also stamp `model.name`
+   with the effective model so workspace configs match `--model=...`. This
+   lets environment overlays (`go-steer/shipmind-deploy`) switch or split
+   models per environment or role via `shipmind up` without rebuilding
+   `images/agent`.
+3. **Throwaway model canaries via `shipmind scenario canary -model`.**
+   `shipmind scenario canary` accepts an optional `-model` flag that
+   overrides the candidate chat task's model without editing `shipmind.yaml`,
+   enabling controlled model comparisons on a live cluster before changing an
+   environment's pin.
+
+**Rejected:**
+- Moving the default to `gemini-4-hydrogen` instead of `gemini-helium`
+  (`gemini-4-hydrogen` carries the same $1.50/$7.50 pricing but is also
+  deprecated with a January 2027 shutdown targeting `gemini-helium`).
+- Leaving the model hardcoded in `task-core-agent.yaml.tmpl` and relying
+  exclusively on `core-agent` defaults or image rebuilds (prevents
+  per-environment staging/prod rollout and per-role model splits in
+  `shipmind-deploy`).
+
 ## 2026-12-23: Substrate v1.1.0 cutover and staying on `mastersingh24/ax` over `google/ax` v0.4.0/main
 
 1. **Pin Agent Substrate `v1.1.0` (all 12 images) and `mastersingh24/ax`
