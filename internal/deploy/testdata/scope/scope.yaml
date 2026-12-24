@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: substrate-scope
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: substrate-scope
+  namespace: substrate-scope
+spec:
+  template:
+    spec:
+      containers:
+        - name: substrate-scope
+          image: substrate-scope:1

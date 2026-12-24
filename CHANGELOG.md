@@ -8,6 +8,15 @@ release is a tested set of component versions (see "Cutting a release" in
 
 ## [Unreleased]
 
+### Added
+
+- `shipmind up` and `shipmind status` now mirror `lookout-ax/agent-tokens`
+  key `attach` into `substrate-scope/substrate-scope-attach` key `token`
+  whenever the rendered plan deploys `substrate-scope` (without rotating
+  `agent-tokens`), compare it by value without printing secret values, and
+  restart `Deployment/substrate-scope/substrate-scope` when the Secret is
+  created or updated (#177).
+
 ### Changed
 
 - Pinned `substrate-scope` to `dadc7224` (`@sha256:2856cb8e`), bumping its

@@ -270,34 +270,8 @@ func Status(ctx context.Context, p *Plan, c cluster.Cluster) (*Report, error) {
 			add(g.what(), "missing (up generates "+g.Why+")")
 		}
 	}
-	managed, err := managedSecrets(ctx, p, c)
-	if err != nil {
+	if err := secretStatus(ctx, p, c, t, found, add); err != nil {
 		return nil, err
-	}
-	for _, w := range managed {
-		add(w.what(), w.Why)
-	}
-	ingTok, ingWanted, ingFound, err := ingressToken(ctx, p, c)
-	if err != nil {
-		return nil, err
-	}
-	if ingWanted && !ingFound {
-		add("secret "+CredentialsNamespace+"/"+SwitchboardIngressSecret, "missing (up generates switchboard's outbound ingress token)")
-		ingTok = "\x00"
-	}
-	if found {
-		sw, err := switchboardSecret(ctx, p, c, t, ingTok)
-		if err != nil {
-			return nil, err
-		}
-		if sw != nil {
-			add(sw.what(), sw.Why)
-		}
-	}
-	if aud, err := auditSecret(ctx, p, c, t, found, ingTok); err != nil {
-		return nil, err
-	} else if aud != nil {
-		add(aud.what(), aud.Why)
 	}
 	for _, sr := range readers(p) {
 		stale, err := sr.stale(ctx, c)
@@ -835,6 +809,11 @@ func Up(ctx context.Context, p *Plan, c cluster.Cluster, opts UpOptions) error {
 		return err
 	} else if aud != nil {
 		secretWrites = append(secretWrites, *aud)
+	}
+	if scopeSec, err := scopeAttachSecret(ctx, p, c, t, true); err != nil {
+		return err
+	} else if scopeSec != nil {
+		secretWrites = append(secretWrites, *scopeSec)
 	}
 	// The Workspace is reconciled last, through ax, which on a fresh
 	// cluster only exists once the objects below have rolled out. When ax
