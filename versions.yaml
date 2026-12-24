@@ -208,11 +208,11 @@ components:
 
   - name: substrate-scope
     source: github.com/go-steer/substrate-scope
-    version: dadc7224fd9dcdc570e20462043e4131afd4367b
+    version: c4489625b4b343de1697e3d1bb6f112886bfc1a2
     profiles: [substrate]
     images:
       - name: substrate-scope
-        ref: ghcr.io/go-steer/shipmind/substrate-scope:dadc7224fd9dcdc570e20462043e4131afd4367b@sha256:2856cb8ef8308fbdda22b0c4a674aec38c575d27ea0f2fa7ac3c2997460becd5
+        ref: ghcr.io/go-steer/shipmind/substrate-scope:c4489625b4b343de1697e3d1bb6f112886bfc1a2@sha256:2da754fdcc366a0a9fdbb9d1a67cf2fcb04b77ca9c22865d563ddbc03463850b
     manifests:
       - deploy/namespace.yaml
       - deploy/substrate-scope.yaml
